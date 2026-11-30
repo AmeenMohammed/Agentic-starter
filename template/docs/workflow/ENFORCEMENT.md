@@ -6,12 +6,14 @@ holds, so nobody mistakes a written rule for an enforced one. Every row marked w
 
 | Rule | CLAUDE.md | Guard (Claude Code hook) | Git hook | verify.sh | Reviewer |
 |---|---|---|---|---|---|
-| No push, deploy, publish, merge, infra change | yes | `guard_bash` deny + `permissions.deny` | — | — | — |
-| No `git add -A`/`.`, stash, `reset --hard`, `clean -f`, `--no-verify`, `HUSKY=0`, hooksPath change | yes | `guard_bash` deny | — | hooksPath checked | — |
-| Commit only with the human's approval | yes | `guard_bash` ask on `git commit` | — | — | — |
+| No push, deploy, publish, merge, infra change | yes | `guard_bash` deny (also through `npx`/`dlx`, `env -S`, git aliases) + `permissions.deny` | `pre-push` refuses when `CLAUDECODE` is set | — | — |
+| No `git add -A`/`.`, stash, `reset --hard`, `clean -f`, `--no-verify`, `HUSKY=0`, hooksPath change (abbreviated options too) | yes | `guard_bash` deny | — | hooksPath checked | — |
+| No history plumbing (`commit-tree`, `update-ref`, `fast-import`, `replace`, `filter-branch`) | yes | `guard_bash` deny | — | — | — |
+| Commit, pull, cherry-pick, revert, rebase only with the human's approval | yes | `guard_bash` ask | — | — | — |
 | Commit message: one line, Conventional, no Co-Authored-By | yes | — | `commit-msg` | — | — |
-| Never read or write secrets | yes | `guard_bash` + `guard_files` deny; `Read(./.env…)` deny rules | pre-commit refuses staged secrets | — | — |
+| Never read or write secrets (by name, at any depth) | yes | `guard_bash` deny; `guard_files` deny on Edit/Write and Read/Grep; `Read(./.env…)` deny rules | pre-commit refuses staged secrets | — | — |
 | `.ai/.cache/` and `.git/` are never written by the agent | yes | `guard_bash` + `guard_files` deny | — | — | — |
+| The user's `~/.claude` settings and hooks are never written | yes | `guard_bash` + `guard_files` deny | — | — | — |
 | `.ai/` edited only with Edit/Write (except `.ai/evidence/`) | yes | `guard_bash` deny | — | — | — |
 | Ledgers are append-only | yes | `guard_files` | pre-commit `ledgers` | — | — |
 | Accepted ADRs are immutable | yes | `guard_files` | — | — | — |
@@ -21,12 +23,13 @@ holds, so nobody mistakes a written rule for an enforced one. Every row marked w
 | MCP tools that write to outside systems | yes | `guard_mcp` deny unless `mcp_allow` | — | — | — |
 | Codex runs read-only; no nested agent without permissions | yes | `guard_bash` deny | — | — | — |
 | An ask nobody can see becomes a deny | — | `wf.emit` (bypass or unattended) | — | — | — |
-| A crashing guard denies | — | `wf.fail_closed` | — | — | — |
+| A crashing guard denies; a guard that cannot start blocks | — | `wf.fail_closed`; every guard command ends `\|\| exit 2` | — | — | — |
 | Done means verified + reviewed on the same tree | yes | `guard_files` tick check | pre-commit `ticks` | — | verdict |
 | The committed tree is the verified tree | yes | — | pre-commit `check-stamp --staged` | writes stamp | runs verify |
 | Session ends verified or with the gap recorded | yes | `stop_check` (once per tree) | — | — | — |
 | STATE.md stays small | yes | `guard_files` word cap | — | `check-state` | — |
-| Guards are actually wired | — | — | — | `config_check` | — |
+| Guards are actually wired (exact command per event and matcher; no `disableAllHooks`; git hooks executable) | — | — | — | `config_check` | — |
+| NOT RUN only for unconfigured project checks; the stamp is written whole or not at all | — | — | — | marker line, atomic write | — |
 | Third-party skills pinned and clean | yes | — | — | `skills_check` | — |
 | Failing check first; tests not vacuous | yes | — | — | — | checklist + review |
 | Smallest change, existing patterns, no stray files | yes | — | — | — | review |
@@ -36,25 +39,31 @@ These are known gaps, written down so they are not mistaken for protection:
 
 1. **The Bash guard reads command text; it is not a sandbox.** It does not see inside a script file that is
    written and then run, paths built at run time, targets fed through `xargs`, archives extracted with
-   `tar`/`unzip`, or `patch`/`git apply` contents. Pre-commit still catches gated paths at commit time.
+   `tar`/`unzip`, `patch`/`git apply` contents, sed's `e` command, or commands typed inside an editor it starts.
+   Pre-commit still catches gated paths at commit time. `find -exec` is checked as if `{}` were the start path, so
+   `find . -exec rm {} +` is refused even when `-name` narrows it.
 2. **Interpreter code is checked by mention plus write mechanism.** Code that names a protected path and can write
    anything is refused, even when it only reads that path and writes elsewhere. Use the Read tool to read.
-3. **Secrets are recognised by file name** (`policy.json` `secrets`). A secret in `config/prod.yaml` is not.
-   Add your project's secret paths to the policy.
-4. **The ledgers and evidence trust their writer.** A builder could hand-write a review section or an approval row.
+3. **Secrets are recognised by file name** (`policy.json` `secrets`), at any depth. A secret in
+   `config/prod.yaml` is not; add your project's secret paths to the policy. In shell commands, loose patterns
+   (`*.key`, `id_rsa*`) count only for files that exist, so text like `event.key` is not refused.
+4. **A push the Bash guard cannot read is caught only by `pre-push`.** A push from a script file, an interpreter
+   or an alias defined elsewhere passes the guard; `pre-push` refuses it because Claude Code sets `CLAUDECODE=1` in
+   every shell it starts. A push that also passes `--no-verify` that way skips `pre-push` too.
+5. **The ledgers and evidence trust their writer.** A builder could hand-write a review section or an approval row.
    The reviewer report is bound to a tree fingerprint, pre-commit prints the approval rows for the human, and the
    human approves each commit, but none of these proves who wrote a line.
-5. **The verify stamp trusts verify.sh.** A script run from a file could forge it; the guards only stop direct
+6. **The verify stamp trusts verify.sh.** A script run from a file could forge it; the guards only stop direct
    writes. Pre-commit recomputes the fingerprint but does not rerun the checks.
-6. **The MCP guard matches tool names.** A tool that writes under a read-sounding name passes; a read tool with a
+7. **The MCP guard matches tool names.** A tool that writes under a read-sounding name passes; a read tool with a
    write word in its name is denied until it is added to `mcp_allow`.
-7. **Path matching is case-insensitive** (macOS default). On a case-sensitive file system, `claude.md` is
+8. **Path matching is case-insensitive** (macOS default). On a case-sensitive file system, `claude.md` is
    protected too: over-protection, not a gap.
-8. **Bypass and unattended modes deny every ask.** Work that needs approval parks in STATE `## Waiting`.
-9. **Hooks run only while `.claude/settings.json` is valid.** verify (`config_check`) and the SessionStart hook
+9. **Bypass and unattended modes deny every ask.** Work that needs approval parks in STATE `## Waiting`.
+10. **Hooks run only while `.claude/settings.json` is valid.** verify (`config_check`) and the SessionStart hook
    both report a broken config, but a session started with broken settings runs unguarded until it is fixed.
-10. **The human can bypass git hooks** (`--no-verify`). That is their call; the agent cannot.
-11. **A pinned skill's scripts are trusted once pinned.** `skills_check` refuses binaries, hook registration,
+11. **The human can bypass git hooks** (`--no-verify`). That is their call; the agent cannot.
+12. **A pinned skill's scripts are trusted once pinned.** `skills_check` refuses binaries, hook registration,
     piped installers and known tracking SDKs, and pins every file, but it does not read what a script does at run
     time. Two bundled skills reach the network by design: `taste-skill`'s `assets.mjs` searches Openverse and
     Wikimedia for openly licensed images, and its `inspect.mjs` starts the local Chrome. Read a skill's scripts

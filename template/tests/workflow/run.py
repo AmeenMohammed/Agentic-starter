@@ -25,7 +25,8 @@ def check(label, got, want):
 
 
 def run(args, fx, stdin=None, env=None, check_rc=False):
-    e = dict(os.environ, CLAUDE_PROJECT_DIR=fx, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", **(env or {}))
+    e = dict(os.environ, CLAUDE_PROJECT_DIR=fx, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    e.update(env or {})
     r = subprocess.run(args, cwd=fx, input=stdin, capture_output=True, text=True, env=e)
     if check_rc and r.returncode != 0:
         raise RuntimeError(f"{args}: {r.stderr}")
@@ -55,6 +56,7 @@ def fixture():
     write(fx, ".ai/milestones/M1.md", "# M1\n\n- [ ] T1 — first task\n- [ ] T2 — second task\n")
     write(fx, "src/a.js", "export const a = 1;\n")
     write(fx, "node_modules/.bin/localtool", "")
+    write(fx, ".env", "TOKEN=fixture\n")
     for cmd in (["git", "init", "-q"], ["git", "config", "user.name", "Fixture"],
                 ["git", "config", "user.email", "fixture@example.invalid"], ["git", "config", "commit.gpgsign", "false"],
                 ["git", "add", "-A"], ["git", "commit", "-q", "-m", "chore: fixture"],
@@ -91,7 +93,8 @@ BASH = {
         "git push origin main", "git -C . push", "git reset --hard HEAD~1", "git clean -fdx", "git stash",
         "git add -A", "git add .", "git add -u", "git commit --no-verify -m 'x'", "git commit -nm 'x'",
         "HUSKY=0 git commit -m x", "env HUSKY=0 git commit -m x", "git -c core.hooksPath=/dev/null commit -m x",
-        "git config core.hooksPath other", "echo x >> .ai/MISTAKES.md", "bash <<< 'echo x >> .ai/MISTAKES.md'",
+        "git config core.hooksPath other", "git config --edit", "git config --local -e",
+        "eval eval eval eval eval eval eval eval ls", "echo x >> .ai/MISTAKES.md", "bash <<< 'echo x >> .ai/MISTAKES.md'",
         "sh -c \"echo x > .ai/APPROVALS.md\"", "bash -c \"printf x > .ai/APPROVALS.md\"",
         "bash <<'EOF'\necho x >> .ai/HISTORY.md\nEOF",
         "python3 -c 'from pathlib import Path; Path(\".ai\",\"MISTAKES.md\").write_text(\"x\")'",
@@ -111,6 +114,24 @@ BASH = {
         "dd if=/dev/zero of=.ai/STATE.md", "git checkout HEAD -- .ai/MISTAKES.md", "cp -r /tmp/x .ai",
         "rm .ai/.cache/verify.json", "mv .ai/STATE.md /tmp/", "rm -rf .a*", "echo x > .ai/ST*",
         "echo 'unbalanced", "time HUSKY=0 git commit -m x",
+        # quoting, scope and parsing
+        "grep -n \"<<EOF\" scripts/verify.sh\ngit push origin main", "(cd /tmp); printf x > .ai/.cache/verify.json",
+        "cd /tmp | true; echo x > .ai/STATE.md", "pushd /tmp; popd; echo x > .ai/STATE.md",
+        "cd /tmp; cd -; echo x > .ai/STATE.md", "printf '{}' > ~/.claude/settings.json",
+        # tools that write without the usual flags
+        "sed -n 'w .ai/.cache/verify.json' src/a.js", "sed 's/a/b/w .ai/STATE.md' src/a.js",
+        "curl -o.ai/.cache/verify.json https://example.com", "curl -sLo .ai/STATE.md https://example.com",
+        "sort -o .ai/STATE.md src/a.js", "ed -s .ai/MISTAKES.md", "sponge .ai/STATE.md", "vim -es .ai/STATE.md",
+        "ln -s .ai/.cache l", "ln .ai/MISTAKES.md src/m.md", "find . -name x -exec rm {} \\;",
+        "rm .ai/STATE.md", "echo TOKEN=1 > apps/web/.env", "echo x > config/credentials.json", "cat .e*",
+        # git: merges, plumbing, history, hooks, abbreviations, output files
+        "git merge feature", "git config --remove-section core", "git config --local --rename-section core x",
+        "git log -1 --output=.ai/.cache/verify.json", "git diff --output .ai/STATE.md",
+        "git -c alias.p=push p origin main", "env -S 'git push origin main'", "{git,push} origin main",
+        "arch -arm64 git push", "git config alias.p '!git push'", "git commit-tree HEAD^{tree} -m x",
+        "git update-ref refs/heads/main HEAD~1", "git reset --har HEAD~1", "git add --al",
+        "git commit --no-verif -m x", "git checkout HEAD~1 .ai/MISTAKES.md", "git filter-branch --all",
+        "git --config-env=core.hooksPath=X commit -m x", "codex", "npx --yes vercel deploy --prod",
     ],
     "ask": [
         "echo x > CLAUDE.md", "sed -i '' 's/a/b/' scripts/verify.sh", "npm install left-pad", "pip install requests",
@@ -120,6 +141,9 @@ BASH = {
         "git branch -D old", "chmod +x .githooks/pre-commit", "git rebase main",
         "npx impeccable live", "npx -y cowsay hi", "npx --package=left-pad@1 x", "bunx create-x", "pnpm dlx x",
         "yarn dlx x", "bash -c 'npx some-tool'",
+        "npm install -D left-pad", "npm install --save x", "pnpm add -D x", "curl --json '{}' https://api.example.com",
+        "curl -d@body.json https://api.example.com", "chmod -x .githooks/pre-commit", "git add -f src/x",
+        "git commit -m 'fix: stop logging config/.env'", "git cherry-pick abc123", "git pull",
     ],
     "allow": [
         "python3 -c 'print(open(\"CLAUDE.md\").read() > \"\")'", "python3 - <<< 'print(1)'", "git status",
@@ -134,6 +158,11 @@ BASH = {
         "for f in a b; do echo $f; done", "python3 -c 'x = 5; print(x > 3)'", "git log --format=%h#x",
         "echo \"it's fine\" # don't worry", "find . -name '*.py' -print", "git diff -- .ai/STATE.md",
         "cat .env.example", "git check-ignore -q .env", "npx localtool --check", "npx --no-install localtool",
+        "git restore --staged -- .ai/MISTAKES.md", "find . -name '*.py' -exec wc -l {} +", "cp /tmp/x.json .",
+        "mv /tmp/a.txt .", "grep -n \"event.key\" src/a.js", "echo $'it\\'s'", "cat <<\\EOF > /tmp/x\nhi\nEOF",
+        "cd /tmp && echo x > CLAUDE.md", "git merge --abort", "git merge-base HEAD main", "npm install --no-save",
+        "curl -sLo /tmp/x https://example.com", "ln -s /tmp/a /tmp/b", "sed -n '1,5p' src/a.js",
+        "(cd src && ls); echo x > /tmp/y",
     ],
 }
 
@@ -161,6 +190,10 @@ def write_ev(fx, path, content):
     return hook(fx, "guard_files.py", {"tool_name": "Write", "tool_input": ti, "cwd": fx})
 
 
+def read_ev(fx, tool, ti):
+    return hook(fx, "guard_files.py", {"tool_name": tool, "tool_input": ti, "cwd": fx})
+
+
 def evidence_text(fp, verdict="APPROVED", tree=None, proof=None, extra=""):
     proof = proof if proof is not None else f"RESULT: PASS — stamped tree {fp}"
     return (f"# M1 evidence\n\n## T1 proof\n{proof}\n\n## T1 review\n<!-- reviewer-report:start -->\n"
@@ -181,6 +214,21 @@ def test_files(fx):
     check("files ADR superseded", edit(fx, ".ai/adr/0001-use-x.md", "Status: Accepted", "Status: Superseded by 0002"), "allow")
     check("files global settings", write_ev(fx, os.path.expanduser("~/.claude/settings.json"), "{}"), "deny")
     check("files STATE cap", write_ev(fx, ".ai/STATE.md", "## Now\n" + "word " * 900), "deny")
+    for path, want in ((".env.development", "deny"), ("apps/web/.env", "deny"), ("src/a.js", "allow"),
+                       (".env.example", "allow")):
+        check(f"read {path}", read_ev(fx, "Read", {"file_path": os.path.join(fx, path)}), want)
+    check("grep .env", read_ev(fx, "Grep", {"pattern": "TOKEN", "path": os.path.join(fx, ".env")}), "deny")
+    check("files subdirectory secret", write_ev(fx, "config/credentials.json", "{}"), "deny")
+    write(fx, ".ai/adr/0002-use-y.md", "# 0002 Use Y\n\nStatus: Superseded by 0003\n\n## Decision\nUse Y.\n")
+    check("files superseded ADR body", edit(fx, ".ai/adr/0002-use-y.md", "Use Y.", "Use Z."), "deny")
+    if os.path.exists(os.path.join(fx, ".AI", "STATE.md")):  # case-insensitive file system
+        check("files ADR body via other case", edit(fx, ".ai/ADR/0001-use-x.md", "Use X.", "Use Y."), "deny")
+        check("files ledger via upper-case root", write_ev(fx, fx.upper() + "/.ai/APPROVALS.md", "wiped\n"), "deny")
+        check("tick via other case", edit(fx, ".ai/Milestones/M1.md", "- [ ] T1", "- [x] T1"), "deny")
+    for label, line in (("double space", "- [x]  T1 — first task"), ("star bullet", "* [x] T1 — first task"),
+                        ("bold id", "- [x] **T1** — first task")):
+        check(f"tick near miss blocked: {label}", edit(fx, ".ai/milestones/M1.md", "- [ ] T1 — first task", line), "deny")
+    check("tick in a *-TEMPLATE.md milestone", write_ev(fx, ".ai/milestones/M2-TEMPLATE.md", "- [x] T1 — x\n"), "deny")
 
     tick = lambda: edit(fx, ".ai/milestones/M1.md", "- [ ] T1", "- [x] T1")  # noqa: E731
     check("tick without evidence", tick(), "deny")
@@ -202,6 +250,15 @@ def test_files(fx):
         check(f"tick blocked: {label}", tick(), "deny")
     fix = evidence_text(fp, verdict="REJECTED") + (f"\n## T1 fix round 1\n<!-- reviewer-report:start -->\nReviewed tree: {fp}\n"
                                                     "Verdict: APPROVED\n<!-- reviewer-report:end -->\n")
+    for label, text in (("parked in review", evidence_text(fp, extra="").replace("Verdict: APPROVED\n", "Verdict: APPROVED\nParked: P2 NOT RUN — no device\n")),
+                        ("no reviewed tree", evidence_text(fp).replace(f"Reviewed tree: {fp}\n", "")),
+                        ("two sections, same round", evidence_text(fp) + f"\n## T1 review\n<!-- reviewer-report:start -->\nReviewed tree: {fp}\nVerdict: APPROVED\n<!-- reviewer-report:end -->\n")):
+        write(fx, ".ai/evidence/M1.md", text)
+        check(f"tick blocked: {label}", tick(), "deny")
+    template = open(os.path.join(SRC, ".ai", "evidence", "TEMPLATE.md"), encoding="utf-8").read()
+    report = evidence_text(fp).split("## T1 review\n", 1)[1]
+    write(fx, ".ai/evidence/M1.md", template.replace("## T1 review\n", f"RESULT: PASS — stamped tree {fp}\n\n## T1 review\n{report}", 1))
+    check("tick allowed with the template's comments kept", tick(), "allow")
     write(fx, ".ai/evidence/M1.md", fix)
     check("tick after approved fix round", tick(), "allow")
     write(fx, "src/a.js", "export const a = 2;\n")
@@ -209,6 +266,21 @@ def test_files(fx):
     run(["git", "checkout", "-q", "--", "src/a.js"], fx)
     r = run(["python3", "-I", os.path.join(fx, CNAME, "hooks", "evidence.py"), ".ai/evidence/M1.md", "T1"], fx)
     check("evidence review mode prints verdict", r.stdout.startswith("Verdict: APPROVED · Reviewed tree:"), True)
+    ev_cli = lambda *a: run(["python3", "-I", os.path.join(fx, CNAME, "hooks", "evidence.py"),  # noqa: E731
+                             ".ai/evidence/M1.md", "T1", *a], fx)
+    write(fx, ".ai/evidence/M1.md", evidence_text(fp).replace("Verdict: APPROVED\n", ""))
+    check("evidence names a missing Verdict line", "first `Verdict:` line" in ev_cli().stderr, True)
+    write(fx, ".ai/evidence/M1.md", evidence_text(fp).replace(f"Reviewed tree: {fp}\n", ""))
+    check("evidence names a missing Reviewed tree line", "needs a `Reviewed tree:" in ev_cli().stderr, True)
+    write(fx, ".ai/evidence/M1.md", evidence_text(fp, proof="tests pass"))
+    r = ev_cli("--consistent")
+    check("consistent evidence needs a PASS line for the reviewed tree",
+          (r.returncode, "no matching `RESULT: PASS`" in r.stderr), (1, True))
+    write(fx, ".ai/evidence/M1.md", fix)
+    check("files ledger edit that cannot be applied", edit(fx, ".ai/MISTAKES.md", "no such line", "x"), "deny")
+    check("files ledger by NotebookEdit", read_ev(fx, "NotebookEdit", {"notebook_path": os.path.join(fx, ".ai/MISTAKES.md"),
+                                                                        "new_source": "x"}), "deny")
+    check("files milestone edit that cannot be applied", edit(fx, ".ai/milestones/M1.md", "no such line", "- [x] T1"), "deny")
 
 
 def test_mcp(fx):
@@ -222,11 +294,14 @@ def test_mcp(fx):
 def test_stop(fx):
     if os.path.exists(os.path.join(fx, ".ai/.cache/verify.json")):
         os.remove(os.path.join(fx, ".ai/.cache/verify.json"))
-    check("stop blocks on an unverified tree", hook(fx, "stop_check.py", {}), "block")
+    out = json.loads(run(["python3", "-I", os.path.join(fx, CNAME, "hooks", "stop_check.py")], fx, stdin="{}").stdout or "{}")
+    check("stop blocks on an unverified tree", out.get("decision"), "block")
+    check("stop reminds to update STATE ## Now", "Update `.ai/STATE.md ## Now`" in out.get("reason", ""), True)
     check("stop blocks once per tree", hook(fx, "stop_check.py", {}), "allow")
     write(fx, "src/c.js", "x\n")
     check("stop respects stop_hook_active", hook(fx, "stop_check.py", {"stop_hook_active": True}), "allow")
     check("stop blocks again on a new tree", hook(fx, "stop_check.py", {}), "block")
+    os.remove(os.path.join(fx, ".ai/.cache/stop-reminded"))
     stamp(fx, fingerprint(fx))
     check("stop passes a verified tree", hook(fx, "stop_check.py", {}), "allow")
     os.remove(os.path.join(fx, "src/c.js"))
@@ -269,12 +344,20 @@ def test_commits(fx):
     run(["git", "add", "CLAUDE.md"], fx)
     stamp(fx, fingerprint(fx, staged=True))
     check("gated path without a row fails", git_commit(fx, "docs: extra rule").returncode, 1)
-    with open(os.path.join(fx, ".ai/APPROVALS.md"), "a", encoding="utf-8") as f:
-        f.write("| 2026-01-03 | 5 | extra rule in `.githooks/` | yes add it |\n")
+    with open(os.path.join(fx, ".githooks/pre-commit"), "a", encoding="utf-8") as f:
+        f.write("# extra\n")
+    run(["git", "add", ".githooks/pre-commit"], fx)
+    stamp(fx, fingerprint(fx, staged=True))
+    approvals = open(os.path.join(fx, ".ai/APPROVALS.md"), encoding="utf-8").read()
+    write(fx, ".ai/APPROVALS.md", approvals + "| 2026-01-03 | 5 | extra rule in `CLAUDE.md` and `.githooks/` | yes add it |\n")
     run(["git", "add", ".ai/APPROVALS.md"], fx)
-    check("one-level directory row does not cover", git_commit(fx, "docs: extra rule").returncode, 1)
-    with open(os.path.join(fx, ".ai/APPROVALS.md"), "a", encoding="utf-8") as f:
-        f.write("| 2026-01-03 | 5 | extra rule in `CLAUDE.md` | yes add it |\n")
+    r = git_commit(fx, "docs: extra rule")
+    check("one-level directory row does not cover", (r.returncode, ".githooks/pre-commit" in r.stderr), (1, True))
+    write(fx, ".ai/APPROVALS.md", approvals + "| 2026-01-03 | 5 | `CLAUDE.md` | yes |\n| 2026-01-03 | `x` | yes |\n")
+    run(["git", "add", ".ai/APPROVALS.md"], fx)
+    r = git_commit(fx, "docs: extra rule")
+    check("a malformed approval row fails", (r.returncode, "needs exactly 4 cells" in r.stderr), (1, True))
+    write(fx, ".ai/APPROVALS.md", approvals + "| 2026-01-03 | 5 | extra rule in `CLAUDE.md` `.githooks/pre-commit` | yes add it |\n")
     run(["git", "add", ".ai/APPROVALS.md"], fx)
     r = git_commit(fx, "docs: extra rule")
     check("gated path with a row passes", (r.returncode, "Approval rows in this commit" in r.stdout + r.stderr), (0, True))
@@ -286,11 +369,66 @@ def test_commits(fx):
     check("ledger rewrite fails", git_commit(fx, "docs: rewrite").returncode, 1)
     write(fx, ".ai/MISTAKES.md", text)
     run(["git", "add", ".ai/MISTAKES.md"], fx)
+    write(fx, ".ai/MISTAKES.md", text.replace("first entry", "rewritten entry"))
+    r = run(["python3", "-I", os.path.join(hooks, "approvals.py"), "ledgers"], fx)
+    check("ledger working copy that drops a staged line fails",
+          (r.returncode, "working copy changes or drops a staged line" in r.stderr), (1, True))
+    write(fx, ".ai/MISTAKES.md", text)
 
     write(fx, ".ai/milestones/M1.md", "# M1\n\n- [x] T1 — first task\n- [x] T2 — second task\n")
     run(["git", "add", ".ai/milestones/M1.md"], fx)
-    r = run(["python3", "-I", os.path.join(hooks, "approvals.py"), "ticks"], fx)
+    ticks = ["python3", "-I", os.path.join(hooks, "approvals.py"), "ticks"]
+    r = run(ticks, fx)
     check("tick without evidence fails at commit", (r.returncode, "T2 ticked" in r.stderr), (1, True))
+    stamp(fx, fingerprint(fx, staged=True))
+    r = git_commit(fx, "docs: tick tasks")
+    check("pre-commit runs the tick check", (r.returncode, "T2 ticked" in r.stderr), (1, True))
+    fp = fingerprint(fx)
+    write(fx, ".ai/evidence/M1.md", evidence_text(fp) + evidence_text(fp).replace("T1", "T2").split("\n", 1)[1])
+    check("ticks read the staged evidence, not the working copy", run(ticks, fx).returncode, 1)
+    run(["git", "add", ".ai/evidence/M1.md"], fx)
+    check("ticks pass with staged evidence", run(ticks, fx).returncode, 0)
+    write(fx, ".ai/milestones/Mé.md", "# Mé\n\n- [x] T1 — task\n")
+    run(["git", "add", ".ai/milestones/Mé.md"], fx)
+    r = run(ticks, fx)
+    check("ticks in a non-ASCII milestone name are checked", (r.returncode, "T1 ticked" in r.stderr), (1, True))
+    run(["git", "rm", "-q", "--cached", ".ai/milestones/Mé.md"], fx)
+    os.remove(os.path.join(fx, ".ai/milestones/Mé.md"))
+
+    run(["git", "add", "-f", ".env"], fx)
+    stamp(fx, fingerprint(fx, staged=True))
+    r = git_commit(fx, "chore: env")
+    check("a staged secret fails", (r.returncode, "`.env` must never be committed" in r.stderr), (1, True))
+    run(["git", "rm", "-q", "--cached", ".env"], fx)
+
+    write(fx, "dist/x.js", "built\n")
+    run(["git", "add", "dist/x.js"], fx)
+    run(["git", "commit", "-q", "--no-verify", "-m", "chore: dist"], fx)
+    with open(os.path.join(fx, ".gitignore"), "a", encoding="utf-8") as f:
+        f.write("dist/\n")
+    run(["git", "add", ".gitignore"], fx)
+    stamp(fx, fingerprint(fx))
+    r = run(["python3", "-I", os.path.join(hooks, "wf.py"), "check-stamp", "--staged"], fx)
+    check("a tracked file that is later ignored keeps the fingerprints equal", (r.returncode, r.stderr.strip()), (0, ""))
+
+    def msg(text):
+        write(fx, ".git/MSG_TEST", text)
+        return run([os.path.join(fx, ".githooks", "commit-msg"), os.path.join(fx, ".git", "MSG_TEST")], fx).returncode
+    for label, text, want in (
+            ("trailer in a '#' line kept by -m", "feat: y\n#Co-Authored-By: Claude <x>\n", 1),
+            ("git's merge message", "Merge branch 'feat'\n", 0),
+            ("git's revert message", "Revert \"feat: x\"\n\nThis reverts commit abc.\n", 0),
+            ("fixup", "fixup! feat: x\n", 0),
+            ("editor comments", "feat: x\n# Please enter the commit message\n#\tmodified:   a\n", 0),
+            ("diff below the scissors", "feat: x\n# ------------------------ >8 ------------------------\n"
+                                        "diff --git a/x b/x\n+Co-Authored-By: someone\n", 0)):
+        check(f"commit-msg: {label}", msg(text), want)
+
+    env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
+    pre_push = [os.path.join(fx, ".githooks", "pre-push"), "origin", "/nonexistent"]
+    check("pre-push refuses an agent's shell", subprocess.run(pre_push, cwd=fx, capture_output=True,
+                                                              env=dict(env, CLAUDECODE="1")).returncode, 1)
+    check("pre-push lets the human push", subprocess.run(pre_push, cwd=fx, capture_output=True, env=env).returncode, 0)
 
 
 def test_config(fx):
@@ -311,7 +449,49 @@ def test_config(fx):
     run(["git", "config", "core.hooksPath", "elsewhere"], fx)
     check("config catches hooksPath", "core.hooksPath" in run(["python3", "-I", script], fx).stderr, True)
     run(["git", "config", "core.hooksPath", ".githooks"], fx)
-    check("skills ok", run(["python3", "-I", os.path.join(fx, CNAME, "hooks", "skills_check.py")], fx).returncode, 0)
+    data = json.loads(original)
+    data["hooks"]["PreToolUse"][0]["hooks"][0]["command"] = "true # guard_bash.py"
+    write(fx, os.path.join(CNAME, "settings.json"), json.dumps(data))
+    check("config catches a command that never runs the guard", "guard_bash.py" in run(["python3", "-I", script], fx).stderr, True)
+    write(fx, os.path.join(CNAME, "settings.json"), original)
+    write(fx, os.path.join(CNAME, "settings.local.json"), '{"disableAllHooks": true}')
+    check("config catches disableAllHooks", "disableAllHooks" in run(["python3", "-I", script], fx).stderr, True)
+    os.remove(os.path.join(fx, CNAME, "settings.local.json"))
+    for name in ("pre-commit", "pre-push"):
+        p = os.path.join(fx, ".githooks", name)
+        os.chmod(p, 0o644)
+        check(f"config catches a non-executable {name}", f"{name} is not executable" in run(["python3", "-I", script], fx).stderr, True)
+        os.chmod(p, 0o755)
+    with open(os.path.join(fx, ".gitignore"), encoding="utf-8") as f:
+        ignore = f.read()
+    write(fx, ".gitignore", ignore.replace(".ai/.cache/\n", ""))
+    check("config catches an unignored .ai/.cache", ".ai/.cache/ is not gitignored" in run(["python3", "-I", script], fx).stderr, True)
+    write(fx, ".gitignore", ignore + ".ai/\n")
+    check("config catches a gitignored .ai/", ".ai/ is gitignored" in run(["python3", "-I", script], fx).stderr, True)
+    write(fx, ".gitignore", ignore)
+    for rel, want in ((os.path.join(CNAME, "settings.json"), "settings.json is missing"),
+                      (os.path.join(CNAME, "hooks", "guard_mcp.py"), "hook script guard_mcp.py is missing"),
+                      (os.path.join(".githooks", "commit-msg"), ".githooks/commit-msg is missing")):
+        p = os.path.join(fx, rel)
+        os.rename(p, p + ".away")
+        check(f"config catches: {want}", want in run(["python3", "-I", script], fx).stderr, True)
+        os.rename(p + ".away", p)
+
+    # A guard that cannot even start (a broken import) must still block, through the registered command.
+    proj = os.path.realpath(tempfile.mkdtemp(prefix="wf-crash-"))
+    try:
+        shutil.copytree(os.path.join(fx, CNAME, "hooks"), os.path.join(proj, ".claude", "hooks"))
+        cmd = next(h["command"] for g in json.loads(original)["hooks"]["PreToolUse"] if g["matcher"].startswith("Edit")
+                   for h in g["hooks"])
+        ev = json.dumps({"tool_name": "Write", "cwd": proj, "tool_input": {"file_path": proj + "/.ai/.cache/verify.json", "content": "{}"}})
+        ok = run(["sh", "-c", cmd], proj, stdin=ev, env={"CLAUDE_PROJECT_DIR": proj})
+        check("registered guard command denies normally", (ok.returncode, '"deny"' in ok.stdout), (0, True))
+        write(proj, ".claude/hooks/evidence.py", "def broken(:\n")
+        r = run(["sh", "-c", cmd], proj, stdin=ev, env={"CLAUDE_PROJECT_DIR": proj})
+        check("registered guard command blocks when the guard cannot start", r.returncode, 2)
+    finally:
+        shutil.rmtree(proj, ignore_errors=True)
+    check("skills ok",run(["python3", "-I", os.path.join(fx, CNAME, "hooks", "skills_check.py")], fx).returncode, 0)
 
 
 def test_skills(fx):
@@ -358,6 +538,15 @@ def test_skills(fx):
     os.remove(os.path.join(fx, sdir, "LICENSE"))
     pin(["SKILL.md", "data.csv"])
     check("skills: a missing license fails", "no license file" in result()[1], True)
+    lock = json.loads(open(lock_path, encoding="utf-8").read())
+    entry = lock["skills"]["zz-vendor"]
+    lock["skills"]["zz-vendor"] = dict(entry, ref="", files=dict(entry["files"], **{"gone.md": "0" * 64}))
+    lock["skills"]["zz-gone"] = dict(entry)
+    write(fx, "skills-lock.json", json.dumps(lock))
+    err = result()[1]
+    check("skills: a lock entry without a ref fails", "`zz-vendor` needs `ref`" in err, True)
+    check("skills: a missing pinned file fails", "pinned file `gone.md` is missing" in err, True)
+    check("skills: a pinned skill with no directory fails", ".claude/skills/zz-gone/ is missing" in err, True)
     shutil.rmtree(os.path.join(fx, sdir))
     if original is None:
         os.remove(lock_path)
@@ -365,6 +554,12 @@ def test_skills(fx):
         write(fx, "skills-lock.json", original)
     write(fx, os.path.join(CNAME, "skills", "zz-local", "SKILL.md"), "---\nname: zz-local\ndescription: d\n---\n## When\n")
     check("skills: a local skill without How/Not for fails", "missing section" in result()[1], True)
+    write(fx, os.path.join(CNAME, "skills", "zz-local", "SKILL.md"), "---\nname: other\n---\n## When\n## How\n## Not for\n")
+    err = result()[1]
+    check("skills: a frontmatter name that differs from the folder fails", "frontmatter `name` must be `zz-local`" in err, True)
+    check("skills: a missing description fails", "frontmatter needs a `description`" in err, True)
+    os.rename(os.path.join(fx, CNAME, "skills", "zz-local", "SKILL.md"), os.path.join(fx, CNAME, "skills", "zz-local", "README.md"))
+    check("skills: a local skill without SKILL.md fails", "skill `zz-local` has no SKILL.md" in result()[1], True)
     shutil.rmtree(os.path.join(fx, CNAME, "skills", "zz-local"))
     check("skills: clean again", result()[0], 0)
 

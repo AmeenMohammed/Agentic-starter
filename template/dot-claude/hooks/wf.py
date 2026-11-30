@@ -37,9 +37,10 @@ def rel_path(path, root, cwd=None):
         return None
     path = os.path.expanduser(path)
     full = os.path.realpath(path if os.path.isabs(path) else os.path.join(cwd or root, path))
-    if full == root:
+    # Compared without case: on the default macOS file system `/Users/x/PROJ` is the same directory as `/Users/x/proj`.
+    if full.lower() == root.lower():
         return ""
-    if full.startswith(root + os.sep):
+    if full.lower().startswith(root.lower() + os.sep):
         return full[len(root) + 1:]
     return None
 
@@ -61,17 +62,32 @@ def match(rel, patterns):
     return None
 
 
+def is_secret(rel, pol):
+    """Secret names match at any depth: `apps/web/.env` is as secret as `.env`."""
+    name = os.path.basename(rel.rstrip("/"))
+    hit = match(rel, pol["secrets"]) or match(name, pol["secrets"])
+    return bool(hit) and not (match(rel, pol["secret_ok"]) or match(name, pol["secret_ok"]))
+
+
 def classify(rel, pol):
     """'hard' | 'secret' | 'gated' | None for a repo-relative path."""
     if rel is None:
         return None
     if match(rel, pol["hard"]):
         return "hard"
-    if match(rel, pol["secrets"]) and not match(rel, pol["secret_ok"]):
+    if is_secret(rel, pol):
         return "secret"
     if match(rel, pol["gated"]):
         return "gated"
     return None
+
+
+def user_safety_path(full):
+    """The user's own Claude Code settings and hooks (`~/.claude`), which no agent edits by any route."""
+    home = os.path.realpath(os.path.expanduser("~/.claude"))
+    f = os.path.realpath(full)
+    return f == home or f.startswith(os.path.join(home, "hooks")) or (
+        f.startswith(home + os.sep) and os.path.basename(f).startswith("settings"))
 
 
 def unattended(root):
@@ -110,12 +126,14 @@ def git(root, *args, env=None):
 
 
 def fingerprint(root):
-    """Tree hash of the working tree (tracked and untracked files, .gitignore honoured), excluding .ai/ so evidence,
+    """Tree hash of the working tree (tracked files, and untracked ones .gitignore allows), excluding .ai/ so evidence,
     state and the stamp can be written after verify without invalidating it. None outside a git repo."""
     if git(root, "rev-parse", "--git-dir").returncode != 0:
         return None
     with tempfile.TemporaryDirectory() as tmp:
-        env = {**os.environ, "GIT_INDEX_FILE": os.path.join(tmp, "index")}
+        # Seeded from the real index so a tracked file that a later .gitignore rule matches stays in the tree, as it
+        # does in the staged tree; `add -A` then brings every entry up to the working copy.
+        env = {**os.environ, "GIT_INDEX_FILE": copy_index(root, tmp)}
         if git(root, "add", "-A", env=env).returncode != 0:
             return None
         git(root, "rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", ".ai", env=env)
@@ -123,17 +141,21 @@ def fingerprint(root):
         return out.stdout.strip() if out.returncode == 0 else None
 
 
-def index_fingerprint(root):
-    """Tree hash of what is staged, excluding .ai/. Equals fingerprint() when the staged tree is the verified one."""
+def copy_index(root, tmp):
     index = os.environ.get("GIT_INDEX_FILE") or git(root, "rev-parse", "--git-path", "index").stdout.strip()
     if not os.path.isabs(index):
         index = os.path.join(root, index)
+    copy = os.path.join(tmp, "index")
+    if os.path.exists(index):
+        with open(index, "rb") as src, open(copy, "wb") as dst:
+            dst.write(src.read())
+    return copy
+
+
+def index_fingerprint(root):
+    """Tree hash of what is staged, excluding .ai/. Equals fingerprint() when the staged tree is the verified one."""
     with tempfile.TemporaryDirectory() as tmp:
-        copy = os.path.join(tmp, "index")
-        if os.path.exists(index):
-            with open(index, "rb") as src, open(copy, "wb") as dst:
-                dst.write(src.read())
-        env = {**os.environ, "GIT_INDEX_FILE": copy}
+        env = {**os.environ, "GIT_INDEX_FILE": copy_index(root, tmp)}
         git(root, "rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", ".ai", env=env)
         out = git(root, "write-tree", env=env)
         return out.stdout.strip() if out.returncode == 0 else None

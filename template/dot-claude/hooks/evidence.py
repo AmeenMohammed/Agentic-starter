@@ -19,6 +19,17 @@ VERDICT_RE = re.compile(r"^Verdict: (APPROVED WITH CHANGES|APPROVED|REJECTED)$")
 TREE_RE = re.compile(r"^Reviewed tree: ([0-9a-f]{40})$")
 HEAD_RE = re.compile(r"^## (T\d+) (proof|review|fix round (\d+))\s*$")
 PARKED_RE = re.compile(r"^Parked: P\d+ NOT RUN — \S")
+# A task line in a milestone. Loose on purpose: a near-miss tick (`* [x]`, `- [x]  T1`, `- [x] **T1**`) is still a
+# tick and still needs evidence.
+TASK_RE = re.compile(r"^\s*[-*+]\s+\[([ xX])\]\s+(?:\*\*|__)?(T\d+)\b")
+
+
+def is_milestone(rel):
+    return bool(re.fullmatch(r"\.ai/milestones/[^/]+\.md", rel, re.I)) and os.path.basename(rel).upper() != "TEMPLATE.MD"
+
+
+def tasks(text):
+    return {m.group(2): m.group(1) for m in map(TASK_RE.match, (text or "").splitlines()) if m}
 
 
 def sections(text):
@@ -57,11 +68,13 @@ def report(lines):
     return body, errs
 
 
-def check(path, task, mode, root):
-    try:
-        text = open(path, encoding="utf-8").read()
-    except OSError:
-        return [f"{os.path.relpath(path, root)} is missing: create it from .ai/evidence/TEMPLATE.md"], None
+def check(path, task, mode, root, text=None):
+    """`text` replaces reading `path` (pre-commit passes the staged copy)."""
+    if text is None:
+        try:
+            text = open(path, encoding="utf-8").read()
+        except OSError:
+            return [f"{os.path.relpath(path, root)} is missing: create it from .ai/evidence/TEMPLATE.md"], None
     secs = sections(text)
     errs = []
     for t, kind, _r, lines in secs:
@@ -86,7 +99,8 @@ def check(path, task, mode, root):
     if mode is None:
         return errs, info
 
-    proof = [l for s in mine if s[1] == "proof" for l in s[3]]
+    proof_text = "\n".join(l for s in mine if s[1] == "proof" for l in s[3])
+    proof = re.sub(r"<!--.*?-->", "", proof_text, flags=re.S).splitlines()  # the template's guidance comments
     passes = {m.group(1) for m in (PASS_RE.match(l.rstrip()) for l in proof) if m}
     if any("NOT RUN" in l for l in proof):
         errs.append(f"`## {task} proof` records a check as NOT RUN: a parked check blocks the tick")

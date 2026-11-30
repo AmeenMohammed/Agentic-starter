@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Pushing is the human's action. Claude Code sets CLAUDECODE=1 in every shell it starts, so a push from an agent's
+# shell is refused here however it was spelled (an alias, a script, an interpreter) where the Bash guard, which
+# reads command text, cannot see it. Push from your own terminal.
+if [ -n "${CLAUDECODE:-}" ]; then
+  echo "pre-push: refused: this push comes from an agent's shell (CLAUDECODE is set). Push from your own terminal." >&2
+  exit 1
+fi
+exit 0

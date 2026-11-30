@@ -9,18 +9,27 @@ hooks="$root/.claude/hooks"
 export CLAUDE_PROJECT_DIR="$root"
 py() { python3 -I "$@"; }
 
-rm -f .ai/.cache/verify.json
-mkdir -p .ai/.cache
+stamp=.ai/.cache/verify.json
+mkdir -p .ai/.cache && rm -f "$stamp" && [ ! -e "$stamp" ] \
+  || { echo "RESULT: FAIL — could not clear the old verify stamp ($stamp)"; exit 1; }
 fp_start="$(py "$hooks/wf.py" fingerprint)" || { echo "RESULT: NOT RUN — not a git repository (run scripts/setup.sh)"; exit 3; }
 
 failed=()
 not_run=""
+log="$(mktemp)" || { echo "RESULT: FAIL — could not create a temp file"; exit 1; }
+trap 'rm -f "$log"' EXIT
 step() {
   local name="$1"; shift
   echo "== $name"
-  "$@"
-  local rc=$?
-  if [ "$rc" -eq 3 ]; then not_run="$name"; elif [ "$rc" -ne 0 ]; then failed+=("$name"); fi
+  "$@" 2>&1 | tee "$log"
+  local rc=${PIPESTATUS[0]}
+  # Only unconfigured project checks may report NOT RUN, and only with their marker line: any other exit 3
+  # (a test runner's own code, a crashed check) is a failure, never a pass-by-omission.
+  if [ "$rc" -eq 3 ] && [ "$name" = "project checks" ] && grep -qx "project checks: NOT CONFIGURED" "$log"; then
+    not_run="$name"
+  elif [ "$rc" -ne 0 ]; then
+    failed+=("$name")
+  fi
 }
 
 step "workflow config" py "$hooks/config_check.py"
@@ -47,7 +56,12 @@ if [ -n "$not_run" ]; then
   echo "RESULT: NOT RUN — $not_run (see its output above)"
   exit 3
 fi
-py -c 'import json,sys,datetime; json.dump({"result":"pass","fingerprint":sys.argv[1],"at":datetime.datetime.now().isoformat(timespec="seconds")}, open(sys.argv[2],"w"))' \
-  "$fp_end" .ai/.cache/verify.json
+py -c '
+import datetime, json, os, sys
+tmp = sys.argv[2] + ".tmp"
+with open(tmp, "w") as f:
+    json.dump({"result": "pass", "fingerprint": sys.argv[1], "at": datetime.datetime.now().isoformat(timespec="seconds")}, f)
+os.replace(tmp, sys.argv[2])' "$fp_end" "$stamp" \
+  || { echo "RESULT: FAIL — could not write the verify stamp ($stamp)"; exit 1; }
 echo "RESULT: PASS — stamped tree $fp_end"
 exit 0

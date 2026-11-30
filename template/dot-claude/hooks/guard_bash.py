@@ -27,8 +27,9 @@ WRITE_REDIRS = {">", ">>", ">|", "&>", "&>>", "<>", ">&"}
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 KEYWORDS = {"if", "then", "do", "else", "elif", "while", "until", "{", "}", "!", "fi", "done", "esac"}
 WRAPPERS_SIMPLE = {"nohup", "command", "exec", "builtin", "caffeinate"}
-HD_RE = re.compile(r"(?<!<)<<(?!<)(-?)[ \t]*(['\"]?)([A-Za-z_][\w.-]*)\2")
-RANK = {"hard": 4, "secret": 3, "ai": 2, "gated": 1, None: 0}
+HD_RE = re.compile(r"<<(?!<)(-?)[ \t]*\\?(['\"]?)([A-Za-z_][\w.-]*)\2")
+RANK = {"user": 4, "hard": 4, "secret": 3, "ai": 2, "gated": 1, None: 0}
+OPENERS = {"(", "$(", ">(", "<("}
 
 CODE_FLAGS = {"python": {"-c"}, "node": {"-e", "--eval", "-p", "--print"}, "perl": {"-e", "-E"},
               "ruby": {"-e"}, "php": {"-r"}, "generic": {"-e"}}
@@ -132,6 +133,8 @@ def target_class(word, cwd, recursive=False):
     rel = wf.rel_path(w, ROOT, cwd)
     real = os.path.realpath(full)
     if rel is None:
+        if wf.user_safety_path(full):
+            return "user", word
         if recursive and (real == "/" or ROOT.startswith(real.rstrip("/") + "/")):
             return "hard", word
         return None, word
@@ -142,6 +145,7 @@ def target_class(word, cwd, recursive=False):
 
 def class_reason(cls, label):
     return {
+        "user": f"`{label}` is the user's own Claude Code configuration: no agent changes it, by any route.",
         "hard": f"`{label}` is written only by scripts/verify.sh or by git itself, never by an agent.",
         "secret": f"`{label}` may hold secrets: agents never read or write it. Ask the human for what you need.",
         "ai": f"`{label}`: edit `.ai/` files with the Edit or Write tool so the file guard can check ledgers and ticks "
@@ -158,15 +162,33 @@ def apply_write(word, cwd, recursive=False, what="write"):
     add("ask" if cls == "gated" else "deny", f"Shell {what} to {class_reason(cls, label)}")
 
 
+def secret_name(path, exists):
+    """A secret by name. Dotfile and exact names (`.env`, `.npmrc`, `credentials.json`) always count; loose patterns
+    (`*.key`, `id_rsa*`) only for a file that exists, so text like "event.key" is not a secret."""
+    rel = wf.rel_path(path, ROOT)
+    names = [os.path.basename(path.rstrip("/"))] + ([rel] if rel else [])
+    if any(wf.match(n, POL["secret_ok"]) for n in names):
+        return False
+    for p in POL["secrets"]:
+        loose = any(c in p for c in "*?[") and not p.startswith(".")
+        if any(wf.match(n, [p]) for n in names) and (exists or not loose):
+            return True
+    return False
+
+
 def secret_words(words, cwd):
     for w in words:
         for part in [w] + ([w.split("=", 1)[1]] if "=" in w else []):
             if not part or len(part) > 300 or "\n" in part:
                 continue
-            rel = wf.rel_path(expand(part, cwd), ROOT, cwd)
-            name = os.path.basename(part.rstrip("/"))
-            if (rel is not None and wf.classify(rel, POL) == "secret") or (
-                    wf.match(name, POL["secrets"]) and not wf.match(name, POL["secret_ok"])):
+            full = os.path.join(cwd, expand(part, cwd))
+            if any(c in part for c in "*?["):
+                hit = any(secret_name(h, True) for h in glob.glob(full))
+            elif re.search(r"\s", part) and not os.path.lexists(full):
+                hit = False
+            else:
+                hit = secret_name(full, os.path.lexists(full))
+            if hit:
                 add("deny", f"The command names `{part}`, which may hold secrets: agents never read or write it. "
                             "Ask the human for the value you need.")
 
@@ -235,25 +257,75 @@ def lang_of(cmd):
 # --- lexing -------------------------------------------------------------------------------------------------------
 
 def split_heredocs(text):
-    lines, out, bodies, i = text.split("\n"), [], [], 0
-    while i < len(lines):
-        pending = []
-
-        def repl(m):
-            pending.append((m.group(3), bool(m.group(1))))
-            return f"<< __HD{len(bodies) + len(pending) - 1}__"
-        out.append(HD_RE.sub(repl, lines[i]))
-        i += 1
-        for delim, strip in pending:
-            body = []
-            while i < len(lines):
-                line = lines[i]
-                i += 1
-                if (line.lstrip("\t") if strip else line) == delim:
+    """Replaces each heredoc with a `<< __HD<n>__` placeholder and returns the bodies. Scans with quote state, so a
+    `<<WORD` inside quotes, a comment or `$(( ))` is text, not a heredoc that would hide the lines after it."""
+    out, bodies, pending, quote, i, n = [], [], [], None, 0, len(text)
+    while i < n:
+        c = text[i]
+        if quote == "'":
+            quote = None if c == "'" else quote
+            out.append(c)
+            i += 1
+        elif c == "\\" and i + 1 < n:
+            out.append(text[i:i + 2])
+            i += 2
+        elif quote:  # '"' or "$'"
+            if (c == '"' and quote == '"') or (c == "'" and quote == "$'"):
+                quote = None
+            out.append(c)
+            i += 1
+        elif text.startswith("$'", i):
+            quote = "$'"
+            out.append("$'")
+            i += 2
+        elif c in "'\"":
+            quote = c
+            out.append(c)
+            i += 1
+        elif c == "#" and (i == 0 or text[i - 1] in " \t\n;&|()"):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            out.append(text[i:j])
+            i = j
+        elif text.startswith("$((", i):
+            depth, j = 0, i + 1
+            while j < n:
+                depth += {"(": 1, ")": -1}.get(text[j], 0)
+                j += 1
+                if depth == 0:
                     break
-                body.append(line)
-            bodies.append("\n".join(body))
-    return "\n".join(out), bodies
+            out.append(text[i:j])
+            i = j
+        elif c == "<" and (m := HD_RE.match(text, i)) and (i == 0 or text[i - 1] != "<"):
+            pending.append((m.group(3), bool(m.group(1))))
+            out.append(f"<< __HD{len(bodies) + len(pending) - 1}__")
+            i = m.end()
+        elif c == "\n" and pending:
+            out.append("\n")
+            i += 1
+            for delim, strip in pending:
+                body = []
+                while i < n:
+                    j = text.find("\n", i)
+                    line, i = (text[i:j], j + 1) if j >= 0 else (text[i:], n)
+                    if (line.lstrip("\t") if strip else line) == delim:
+                        break
+                    body.append(line)
+                bodies.append("\n".join(body))
+            pending = []
+        else:
+            out.append(c)
+            i += 1
+    bodies.extend("" for _ in pending)
+    return "".join(out), bodies
+
+
+def expand_braces(word):
+    """Bash brace expansion for an unquoted `{a,b}` word: `{git,push}` runs `git push`."""
+    m = re.search(r"\{([^{}]*,[^{}]*)\}", word)
+    if not m:
+        return [word]
+    return [w for alt in m.group(1).split(",") for w in expand_braces(word[:m.start()] + alt + word[m.end():])]
 
 
 def inner_substitutions(s):
@@ -279,13 +351,14 @@ def inner_substitutions(s):
 
 
 def lex(s):
-    toks, subs, cur, has, i, n = [], [], [], False, 0, len(s)
+    toks, subs, cur, has, brace, i, n = [], [], [], False, False, 0, len(s)
 
     def flush():
-        nonlocal cur, has
+        nonlocal cur, has, brace
         if has:
-            toks.append(("".join(cur), False))
-        cur, has = [], False
+            word = "".join(cur)
+            toks.extend((w, False) for w in (expand_braces(word) if brace else [word]))
+        cur, has, brace = [], False, False
     while i < n:
         c = s[i]
         if c in " \t\r":
@@ -296,6 +369,24 @@ def lex(s):
                 cur.append(s[i + 1])
                 has = True
             i += 2
+        elif c == "$" and s.startswith("$'", i):
+            j, buf = i + 2, []
+            while j < n and s[j] != "'":
+                if s[j] == "\\" and j + 1 < n:
+                    buf.append({"n": "\n", "t": "\t"}.get(s[j + 1], s[j + 1]))
+                    j += 2
+                    continue
+                buf.append(s[j])
+                j += 1
+            if j >= n:
+                raise ValueError("unbalanced $'...' quote")
+            cur.append("".join(buf))
+            has, i = True, j + 1
+        elif c == "{" and not brace and not (cur and cur[-1] == "$") and re.match(r"\{[^{}\s'\"]*,[^{}\s]*\}", s[i:]):
+            brace = True
+            cur.append(c)
+            has = True
+            i += 1
         elif c == "'":
             j = s.find("'", i + 1)
             if j < 0:
@@ -357,16 +448,24 @@ def strip_prefix(argv):
         elif base == "env":
             i += 1
             while i < len(argv) and (argv[i].startswith("-") or re.match(r"^[A-Za-z_]\w*=", argv[i])):
-                if argv[i] in ("-u", "--unset", "-C", "--chdir", "-S", "--split-string"):
+                a = argv[i]
+                split = (argv[i + 1] if a in ("-S", "--split-string") and i + 1 < len(argv) else
+                         a[2:] if a.startswith("-S") and len(a) > 2 else
+                         a.split("=", 1)[1] if a.startswith("--split-string=") else None)
+                if split is not None:
+                    # `env -S 'git push'` runs the string as a command line: check it as one.
+                    argv = argv[:i] + split.split() + argv[i + (2 if a in ("-S", "--split-string") else 1):]
+                    continue
+                if a in ("-u", "--unset", "-C", "--chdir"):
                     i += 1
                 elif re.match(r"^[A-Za-z_]\w*=", argv[i]) and (
                         argv[i].upper().startswith("HUSKY=0") or "hookspath" in argv[i].lower()):
                     add("deny", f"`{argv[i]}` switches off the git hooks that check every commit.")
                 i += 1
-        elif base in ("time", "nice", "ionice", "timeout", "stdbuf", "xargs") or base in WRAPPERS_SIMPLE:
+        elif base in ("time", "nice", "ionice", "timeout", "stdbuf", "xargs", "arch") or base in WRAPPERS_SIMPLE:
             i += 1
             takes = {"nice": {"-n"}, "ionice": {"-c", "-n"}, "timeout": {"-s", "-k", "--signal", "--kill-after"},
-                     "xargs": {"-I", "-n", "-P", "-L", "-d", "-E", "-s", "-a"}}.get(base, set())
+                     "xargs": {"-I", "-n", "-P", "-L", "-d", "-E", "-s", "-a"}, "arch": {"-e"}}.get(base, set())
             while i < len(argv) and argv[i].startswith("-") and argv[i] != "-":
                 i += 2 if argv[i] in takes else 1
             if base == "timeout" and i < len(argv) and re.match(r"^\d+(\.\d+)?[smhd]?$", argv[i]):
@@ -393,48 +492,109 @@ def nonopts(args, takes=()):
     return out
 
 
+def opt_values(args, short, longs):
+    """Values of a short option (`-o x`, `-ox`, a cluster `-sLo x`) and of long options (`--output x`, `--output=x`)."""
+    out = []
+    for k, a in enumerate(args):
+        if a == "--":
+            break
+        if a.startswith("--"):
+            name, eq, val = a.partition("=")
+            if name in longs:
+                out.extend([val] if eq else args[k + 1:k + 2])
+        elif short and a.startswith("-") and len(a) > 1:
+            body = a[1:]
+            p = body.find(short)
+            if p >= 0 and (p == 0 or body[:p].isalpha()):
+                out.extend([body[p + 1:]] if body[p + 1:] else args[k + 1:k + 2])
+    return out
+
+
+def longopt(a, full, least):
+    """git takes any unambiguous prefix of a long option: `--har` is `--hard`."""
+    a = a.split("=", 1)[0]
+    return len(a) >= least and full.startswith(a)
+
+
+def git_c(value):
+    low = value.lower()
+    if "hookspath" in low:
+        add("deny", "Never point git at other hooks: `.githooks/` checks every commit.")
+    if low.startswith("alias."):
+        add("deny", "No git aliases from the command line: an alias can run any git command (`-c alias.p=push`).")
+
+
+CONFIG_VALUE_OPTS = ("-f", "--file", "--blob", "--type", "--default", "--comment", "--value")
+
+
+def git_config(args, joined):
+    if "hookspath" in joined.lower() and (len(nonopts(args, CONFIG_VALUE_OPTS)) > 1
+                                          or re.search(r"--(unset|replace-all|add)", joined)):
+        add("deny", "Never point git at other hooks: `.githooks/` checks every commit.")
+    vals = nonopts(args, CONFIG_VALUE_OPTS)
+    verb = vals[0] if vals[:1] and vals[0] in ("set", "get", "unset", "list", "edit", "remove-section",
+                                                  "rename-section") else None
+    vals = vals[1:] if verb else vals
+    if verb == "edit" or any(a == "-e" or longopt(a, "--edit", 4) for a in args):
+        add("deny", "`git config --edit` changes the config in an editor the guard cannot see. Ask the human.")
+    sections = verb in ("remove-section", "rename-section") or any(
+        longopt(a, "--remove-section", 5) or longopt(a, "--rename-section", 5) for a in args)
+    if sections and vals and vals[0].lower().split(".")[0] == "core":
+        add("deny", "Removing or renaming the `core` config section drops core.hooksPath, the hooks that check "
+                    "every commit.")
+    if vals and vals[0].lower().startswith("alias.") and len(vals) > 1 and (
+            vals[1].startswith("!") or re.search(r"\bpush\b", vals[1])):
+        add("deny", "No git alias that pushes or runs a shell command: it would hide the action from this guard.")
+
+
 def git_cmd(argv, cwd):
     i = 1
     while i < len(argv) and argv[i].startswith("-"):
         a = argv[i]
-        if a == "-c" and i + 1 < len(argv):
-            if "hookspath" in argv[i + 1].lower():
-                add("deny", "Never point git at other hooks: `.githooks/` checks every commit.")
+        if a in ("-c", "--config-env") and i + 1 < len(argv):
+            git_c(argv[i + 1])
             i += 2
+        elif a.startswith("--config-env="):
+            git_c(a.split("=", 1)[1])
+            i += 1
         elif a == "-C" and i + 1 < len(argv):
             cwd = os.path.join(cwd, expand(argv[i + 1], cwd))
             i += 2
         elif a in ("--git-dir", "--work-tree", "--namespace", "--exec-path") and i + 1 < len(argv):
             i += 2
         else:
-            if "hookspath" in a.lower():
-                add("deny", "Never point git at other hooks: `.githooks/` checks every commit.")
             i += 1
     if i >= len(argv):
         return
     sub, args = argv[i], argv[i + 1:]
     joined = " ".join(args)
+    for k, a in enumerate(args):
+        if a.startswith(("--output=", "--output-directory=")):
+            apply_write(a.split("=", 1)[1], cwd, recursive=True, what="git output")
+        elif (a in ("--output", "--output-directory") or (a == "-o" and sub in ("format-patch", "archive"))) \
+                and k + 1 < len(args):
+            apply_write(args[k + 1], cwd, recursive=True, what="git output")
     if sub == "push":
         add("deny", "Pushing is the human's action. Tell them the exact `git push` command.")
-    elif sub == "reset" and re.search(r"(^|\s)--(hard|merge|keep)\b", joined):
+    elif sub == "reset" and any(longopt(a, o, 4) for a in args for o in ("--hard", "--merge", "--keep")):
         add("deny", "`git reset --hard` throws away work. Ask the human.")
-    elif sub == "clean" and any(re.match(r"^-[a-zA-Z]*f", a) or a == "--force" for a in args):
+    elif sub == "clean" and any(re.match(r"^-[a-zA-Z]*f", a) or longopt(a, "--force", 4) for a in args):
         add("deny", "`git clean -f` deletes untracked files for good. Ask the human.")
     elif sub == "stash" and (not args or args[0] not in ("list", "show")):
         add("deny", "No stash: it hides work from the verify stamp and from the human. Commit or leave it in place.")
     elif sub == "add":
-        if any(a in ("-A", "--all", ".", "-u", "--update", ":/", "*", "--no-ignore-removal", "./")
-               or re.match(r"^-[a-zA-Z]*[Au]", a) for a in args) or any(
-                wf.rel_path(expand(a, cwd), ROOT, cwd) == "" for a in nonopts(args)):
+        if any(a in ("-A", ".", "-u", ":/", "*", "./") or re.match(r"^-[a-zA-Z]*[Au]", a)
+               or longopt(a, "--all", 3) or longopt(a, "--update", 3) or longopt(a, "--no-ignore-removal", 12)
+               for a in args) or any(wf.rel_path(expand(a, cwd), ROOT, cwd) == "" for a in nonopts(args)):
             add("deny", "Stage explicit paths (`git add path/a path/b`), never everything: a stray file must not "
                         "ride along.")
-        elif any(a in ("-f", "--force") for a in args):
+        elif any(a == "-f" or longopt(a, "--force", 3) for a in args):
             add("ask", "`git add -f` stages an ignored file.")
     elif sub == "commit":
         j = 0
         while j < len(args):
             a = args[j]
-            if a == "--no-verify":
+            if longopt(a, "--no-verify", 9):
                 add("deny", "Never skip the commit hooks.")
             elif re.match(r"^-[a-zA-Z]+$", a):
                 for ch in a[1:]:
@@ -449,16 +609,14 @@ def git_cmd(argv, cwd):
             j += 1
         add("ask", "Commits need the human's explicit approval of the files and message.")
     elif sub == "config":
-        if "hookspath" in joined.lower() and (len(nonopts(args)) > 1 or re.search(r"--(unset|replace-all|add)", joined)):
-            add("deny", "Never point git at other hooks: `.githooks/` checks every commit.")
+        git_config(args, joined)
     elif sub in ("checkout", "restore"):
-        paths = nonopts(args[args.index("--") + 1:]) if "--" in args else []
-        for p in paths:
-            cls, label = target_class(p, cwd)
-            if cls in ("hard", "ai", "secret"):
-                add("deny", f"Restoring over {class_reason(cls, label)}")
         if sub == "restore" and ("--staged" in args or "-S" in args) and not ({"--worktree", "-W"} & set(args)):
-            return
+            return  # only the index changes; the working copy keeps the edit
+        for p in nonopts(args, ("-s", "--source", "-b", "-B", "--orphan", "--conflict", "--pathspec-from-file")):
+            cls, label = target_class(p, cwd)
+            if cls in ("hard", "ai", "secret", "user"):
+                add("deny", f"Restoring over {class_reason(cls, label)}")
         if sub == "restore" or "--" in args or "." in args or {"-f", "--force", "-p", "--patch"} & set(args):
             add("ask", f"`git {sub}` over files discards uncommitted work.")
     elif sub == "branch" and ({"-D"} & set(args) or ("--delete" in args and {"-f", "--force"} & set(args))):
@@ -466,9 +624,15 @@ def git_cmd(argv, cwd):
     elif sub in ("rm", "mv"):
         for p in nonopts(args):
             apply_write(p, cwd, recursive="-r" in args, what="delete" if sub == "rm" else "move")
-    elif sub in ("filter-branch", "filter-repo") or (sub == "update-ref" and "-d" in args) or (
+    elif sub in ("filter-branch", "filter-repo") or (
             sub == "reflog" and args[:1] in (["expire"], ["delete"])) or (sub == "gc" and "--prune=now" in joined):
         add("deny", f"`git {sub}` rewrites or drops history. Ask the human.")
+    elif sub in ("commit-tree", "update-ref", "fast-import", "replace"):
+        add("deny", f"`git {sub}` writes history directly, around the commit hooks. Ask the human.")
+    elif sub == "merge" and not ({"--abort", "--quit"} & set(args)):
+        add("deny", "Merging is the human's action. Tell them the exact `git merge` command.")
+    elif sub in ("pull", "cherry-pick", "revert", "am"):
+        add("ask", f"`git {sub}` brings other commits into this branch; the human approves it.")
     elif sub == "rebase":
         add("ask", "Rebasing rewrites history.")
 
@@ -545,6 +709,107 @@ def package_runner(name, args):
                    "is newest (gate 1). Add it as a pinned dependency, or get the human's approval for this run.")
 
 
+def runner_inner(name, args):
+    """The command a package runner runs (`npx --yes vercel deploy` runs `vercel deploy`), so it is checked too."""
+    if name in ("pnpm", "yarn") and args[:1] in (["dlx"], ["exec"]) or name == "npm" and args[:1] in (["exec"], ["x"]):
+        args = args[1:]
+    elif name not in ("npx", "bunx"):
+        return []
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        if args[i] == "--":
+            i += 1
+            break
+        i += 2 if args[i] in NPX_VALUE_FLAGS else 1
+    return args[i:]
+
+
+SED_W_RE = re.compile(r"(?:^|[;{}\n]|[\d$]|/[gpIiMme0-9]*)\s*[wW]\s+(\S[^;\n}]*)")
+EDITORS = {"ed": ("-p",), "ex": ("-c", "-u", "-s", "-i", "-S"), "vi": ("-c", "--cmd", "-u", "-U", "-i", "-S", "-s"),
+           "vim": ("-c", "--cmd", "-u", "-U", "-i", "-S", "-s", "-T", "-w", "-W", "-t", "-q"),
+           "nvim": ("-c", "--cmd", "-u", "-i", "-S", "-s", "-w", "-W", "-t", "-q"), "sponge": ()}
+
+
+def sed_cmd(args, cwd):
+    """`sed -i` edits its files; a `w file` command (`sed -n 'w out'`, `s/a/b/w out`) writes, with or without -i."""
+    inplace = any(re.match(r"^-[a-zA-Z]*i", a) or a.startswith("--in-place") for a in args)
+    scripts, files, has_script, k = [], [], False, 0
+    while k < len(args):
+        a = args[k]
+        if a == "--":
+            files.extend(args[k + 1:])
+            break
+        if a in ("-e", "--expression", "-f", "--file") or (re.match(r"^-[a-zA-Z]*[ef]$", a) and not a.startswith("--")):
+            has_script = True
+            if not a.endswith(("f", "file")) and k + 1 < len(args):
+                scripts.append(args[k + 1])
+            k += 2
+            continue
+        if a.startswith("--expression="):
+            has_script = True
+            scripts.append(a.split("=", 1)[1])
+        elif a.startswith("--file="):
+            has_script = True
+        elif a == "-l":
+            k += 1
+        elif not (a.startswith("-") and a != "-"):
+            files.append(a)
+        k += 1
+    if not has_script and files:
+        scripts.append(files.pop(0))
+    for s in scripts:
+        for m in SED_W_RE.finditer(s):
+            apply_write(m.group(1).strip(), cwd, what="sed write")
+    if inplace:
+        for f in files:
+            apply_write(f, cwd, what="in-place edit")
+
+
+def copy_cmd(name, args, cwd):
+    """cp/mv/install/rsync/scp: into an existing directory the target is dir/<source name>; mv also removes each
+    source; a source ending in `/` (rsync) or `/.` copies its contents into the destination itself."""
+    t = next((args[k + 1] for k, a in enumerate(args[:-1]) if a in ("-t", "--target-directory")), None)
+    t = t or next((a.split("=", 1)[1] for a in args if a.startswith("--target-directory=")), None)
+    files = nonopts(args, ("-t", "--target-directory", "-S", "--suffix", "-m", "--mode", "-o", "-g", "-e"))
+    srcs, dest = (files, t) if t else (files[:-1], files[-1]) if len(files) > 1 else (files, None)
+    what = "move" if name == "mv" else "copy"
+    if dest:
+        no_t = "-T" in args or "--no-target-directory" in args
+        into = t or (not no_t and os.path.isdir(os.path.join(cwd, expand(dest, cwd))))
+        for s in srcs if into else [None]:
+            if s is None or s.endswith(("/", "/.")) and name in ("rsync", "cp"):
+                apply_write(dest, cwd, recursive=True, what=what)
+            else:
+                apply_write(os.path.join(dest, os.path.basename(s.rstrip("/"))), cwd, recursive=True, what=what)
+    if name == "mv":
+        for s in srcs:
+            apply_write(s, cwd, what="move")
+
+
+def find_cmd(args, cwd, depth):
+    starts = []
+    for a in args:
+        if a.startswith("-") or a in ("(", "!"):
+            break
+        starts.append(a)
+    starts = starts or ["."]
+    if "-delete" in args:
+        for s in starts:
+            apply_write(s, cwd, recursive=True, what="find -delete")
+    for k, a in enumerate(args):
+        if a in ("-fprint", "-fprint0", "-fprintf", "-fls") and k + 1 < len(args):
+            apply_write(args[k + 1], cwd, what="find output")
+        elif a in ("-exec", "-execdir", "-ok", "-okdir"):
+            inner = []
+            for b in args[k + 1:]:
+                if b in (";", "+"):
+                    break
+                inner.append(b)
+            for s in starts:  # `{}` can be the start path itself, or anything under it
+                if inner:
+                    command([b.replace("{}", s) for b in inner], cwd, [], False, depth + 1)
+
+
 def command(argv, cwd, stdin_bodies, piped_in, depth):
     argv = strip_prefix(argv)
     if not argv:
@@ -560,6 +825,9 @@ def command(argv, cwd, stdin_bodies, piped_in, depth):
         if re.search(rule["match"], simple):
             add("ask", rule["reason"])
     package_runner(name, args)
+    inner = runner_inner(name, args)
+    if inner:
+        command(inner, cwd, [], False, depth + 1)
 
     if not (name == "git" and args[:1] == ["check-ignore"]):
         secret_words(args, cwd)
@@ -613,62 +881,55 @@ def command(argv, cwd, stdin_bodies, piped_in, depth):
             if piped_in and not codes and (not [a for a in rest if not a.startswith("-")] or "-" in rest):
                 add("ask", f"Code piped into `{name}` cannot be checked. Write it to a file, read it, then run the file.")
     elif name in ("sed", "gsed"):
-        inplace = any(re.match(r"^-[a-zA-Z]*i", a) or a.startswith("--in-place") for a in args)
-        if inplace:
-            has_script = any(a in ("-e", "-f", "--expression", "--file") or re.match(r"^-[a-zA-Z]*[ef]$", a) for a in args)
-            files = nonopts(args, ("-e", "-f", "--expression", "--file", "-l"))
-            for f in files if has_script else files[1:]:
-                apply_write(f, cwd, what="in-place edit")
+        sed_cmd(args, cwd)
     elif name == "tee":
         for f in nonopts(args):
             apply_write(f, cwd)
-    elif name in ("cp", "install", "ln", "rsync", "scp"):
-        t = next((args[k + 1] for k, a in enumerate(args[:-1]) if a in ("-t", "--target-directory")), None)
-        t = t or next((a.split("=", 1)[1] for a in args if a.startswith("--target-directory=")), None)
-        files = nonopts(args, ("-t", "--target-directory", "-S", "--suffix", "-m", "--mode", "-o", "-g", "-e"))
-        dest = t or (files[-1] if len(files) > 1 else None)
-        if dest:
-            apply_write(dest, cwd, recursive=True, what="copy")
-    elif name == "mv":
-        for f in nonopts(args, ("-t", "--target-directory", "-S", "--suffix")):
-            apply_write(f, cwd, what="move")
+    elif name in EDITORS:
+        for f in nonopts(args, EDITORS[name]):
+            if not f.startswith("+"):
+                apply_write(f, cwd, what="editor write")
+    elif name == "sort":
+        for f in opt_values(args, "o", ("--output",)):
+            apply_write(f, cwd, what="sort output")
+    elif name == "ln":  # a link to a protected path is a way to write it later
+        for f in nonopts(args, ("-t", "--target-directory", "-S", "--suffix")) + opt_values(args, "t", ("--target-directory",)):
+            apply_write(f, cwd, what="link")
+    elif name in ("cp", "install", "rsync", "scp", "mv"):
+        copy_cmd(name, args, cwd)
     elif name in ("rm", "unlink", "rmdir", "shred", "srm", "trash"):
         rec = any(re.match(r"^-[a-zA-Z]*[rR]", a) or a == "--recursive" for a in args)
         for f in nonopts(args):
             apply_write(f, cwd, recursive=rec, what="delete")
     elif name in ("truncate", "touch", "mkdir", "chmod", "chown", "chgrp", "chflags", "xattr", "setfacl", "mkfifo"):
-        files = nonopts(args, ("-s", "--size", "-r", "--reference", "-t", "-d", "-m", "--mode"))
-        if name in ("chmod", "chown", "chgrp", "chflags"):
-            files = files[1:]
+        if name == "chmod":  # the mode can look like an option: `chmod -x file`
+            mode = next((k for k, a in enumerate(args) if re.fullmatch(
+                r"[ugoa]*[-+=][rwxXst]*(,[ugoa]*[-+=][rwxXst]*)*|\d{3,4}", a)), None)
+            files = [a for k, a in enumerate(args) if k != mode and not (a.startswith("-") and a != "-")]
+        else:
+            files = nonopts(args, ("-s", "--size", "-r", "--reference", "-t", "-d", "-m", "--mode"))
+            files = files[1:] if name in ("chown", "chgrp", "chflags") else files
         for f in files:
             apply_write(f, cwd, what="change")
     elif name == "dd":
         for a in args:
             if a.startswith("of="):
                 apply_write(a[3:], cwd)
-    elif name in ("curl", "wget"):
-        for k, a in enumerate(args):
-            if a in ("-o", "--output", "-O" if name == "wget" else "\0", "--output-document") and k + 1 < len(args):
-                apply_write(args[k + 1], cwd, what="download")
-            elif a.startswith(("--output=", "--output-document=")):
-                apply_write(a.split("=", 1)[1], cwd, what="download")
-    elif name == "find" and any(a in ("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fls") for a in args):
-        starts = []
-        for a in args:
-            if a.startswith("-") or a in ("(", "!"):
-                break
-            starts.append(a)
-        for s in starts or ["."]:
-            apply_write(s, cwd, recursive=True, what="find -delete/-exec")
-        if "-exec" in args or "-execdir" in args:
-            k = args.index("-exec") if "-exec" in args else args.index("-execdir")
-            inner = []
-            for a in args[k + 1:]:
-                if a in (";", "+", "\\;"):
-                    break
-                inner.append(a)
-            if inner:
-                command(inner, cwd, [], False, depth + 1)
+    elif name == "curl":
+        for f in opt_values(args, "o", ("--output",)) + opt_values(args, "D", ("--dump-header",)) + opt_values(
+                args, "c", ("--cookie-jar",)) + opt_values(args, "", ("--trace", "--trace-ascii", "--stderr",
+                                                                     "--libcurl", "--etag-save")):
+            apply_write(f, cwd, what="download")
+        for d in opt_values(args, "", ("--output-dir",)):
+            apply_write(d, cwd, recursive=True, what="download")
+    elif name == "wget":
+        for f in opt_values(args, "O", ("--output-document",)) + opt_values(args, "o", ("--output-file",)) + \
+                opt_values(args, "a", ("--append-output",)):
+            apply_write(f, cwd, what="download")
+        for d in opt_values(args, "P", ("--directory-prefix",)):
+            apply_write(d, cwd, recursive=True, what="download")
+    elif name == "find":
+        find_cmd(args, cwd, depth)
 
 
 def analyze(text, cwd, depth=0):
@@ -693,54 +954,75 @@ def analyze(text, cwd, depth=0):
         else:
             cur.append((t, is_op))
     whole = text
+    saved, dirstack, oldpwd = [], [], cwd
     for seg, before, after in segments:
-        argv, writes, reads, stdin = [], [], [], []
-        k = 0
-        while k < len(seg):
-            t, is_op = seg[k]
-            nxt = seg[k + 1][0] if k + 1 < len(seg) and not seg[k + 1][1] else None
-            if is_op and t in WRITE_REDIRS:
-                if nxt is not None and not (t == ">&" and (nxt.isdigit() or nxt == "-")):
-                    writes.append(nxt)
-                k += 2 if nxt is not None else 1
-            elif is_op and t == "<":
-                if nxt is not None:
-                    reads.append(nxt)
-                k += 2
-            elif is_op and t == "<<":
-                m = re.fullmatch(r"__HD(\d+)__", nxt or "")
-                if m and int(m.group(1)) < len(bodies):
-                    stdin.append(bodies[int(m.group(1))])
-                k += 2
-            elif is_op and t == "<<<":
-                if nxt is not None:
-                    stdin.append(nxt)
-                k += 2
-            elif is_op:
-                k += 1 + (1 if t == "<&" and nxt is not None else 0)
-            else:
-                argv.append(t)
-                k += 1
-        for w in writes:
-            apply_write(w, cwd, what="redirect")
-        secret_words(reads, cwd)
-        core = strip_prefix(list(argv)) if argv else []
-        name = os.path.basename(core[0]) if core else ""
-        if name in ("cd", "pushd"):
-            dest = core[1] if len(core) > 1 else "~"
-            cwd = os.path.normpath(os.path.join(cwd, expand(dest, cwd))) if dest != "-" else cwd
-            continue
-        if stdin and name in ("cat", "tee") and after not in ("|", "|&"):
-            targets = writes + nonopts(core[1:])
-            if any(os.path.basename(t) and whole.count(os.path.basename(t)) > 1 for t in targets):
-                for b in stdin:
-                    analyze(b, cwd, depth + 1)
-                    code_check(b, "generic", cwd, "Heredoc")
-            stdin = []
-        elif stdin and name and name not in SHELLS and not lang_of(name):
-            stdin = []
-        command(argv, cwd, stdin, before in ("|", "|&"), depth)
+        if before in OPENERS:  # a subshell: a cd inside it ends at its `)`
+            saved.append(cwd)
+        cwd, oldpwd = segment(seg, before, after, cwd, oldpwd, dirstack, bodies, whole, depth)
+        if after == ")" and saved:
+            cwd = saved.pop()
     return cwd
+
+
+def segment(seg, before, after, cwd, oldpwd, dirstack, bodies, whole, depth):
+    """Checks one simple command; returns the (cwd, OLDPWD) the next command runs with."""
+    argv, writes, reads, stdin = [], [], [], []
+    k = 0
+    while k < len(seg):
+        t, is_op = seg[k]
+        nxt = seg[k + 1][0] if k + 1 < len(seg) and not seg[k + 1][1] else None
+        if is_op and t in WRITE_REDIRS:
+            if nxt is not None and not (t == ">&" and (nxt.isdigit() or nxt == "-")):
+                writes.append(nxt)
+            k += 2 if nxt is not None else 1
+        elif is_op and t == "<":
+            if nxt is not None:
+                reads.append(nxt)
+            k += 2
+        elif is_op and t == "<<":
+            m = re.fullmatch(r"__HD(\d+)__", nxt or "")
+            if m and int(m.group(1)) < len(bodies):
+                stdin.append(bodies[int(m.group(1))])
+            k += 2
+        elif is_op and t == "<<<":
+            if nxt is not None:
+                stdin.append(nxt)
+            k += 2
+        elif is_op:
+            k += 1 + (1 if t == "<&" and nxt is not None else 0)
+        else:
+            argv.append(t)
+            k += 1
+    for w in writes:
+        apply_write(w, cwd, what="redirect")
+    secret_words(reads, cwd)
+    core = strip_prefix(list(argv)) if argv else []
+    name = os.path.basename(core[0]) if core else ""
+    if name in ("cd", "pushd", "popd"):
+        rest = [a for a in core[1:] if a not in ("-P", "-L", "-e", "-@", "--", "-n")]
+        if name == "popd":
+            new = dirstack[-1] if dirstack else cwd
+        else:
+            dest = rest[0] if rest else "~"
+            new = oldpwd if dest == "-" else os.path.normpath(os.path.join(cwd, expand(dest, cwd)))
+        if before in ("|", "|&") or after in ("|", "|&"):  # each pipeline part runs in its own subshell
+            return cwd, oldpwd
+        if name == "pushd":
+            dirstack.append(cwd)
+        elif name == "popd" and dirstack:
+            dirstack.pop()
+        return new, cwd
+    if stdin and name in ("cat", "tee") and after not in ("|", "|&"):
+        targets = writes + nonopts(core[1:])
+        if any(os.path.basename(t) and whole.count(os.path.basename(t)) > 1 for t in targets):
+            for b in stdin:
+                analyze(b, cwd, depth + 1)
+                code_check(b, "generic", cwd, "Heredoc")
+        stdin = []
+    elif stdin and name and name not in SHELLS and not lang_of(name):
+        stdin = []
+    command(argv, cwd, stdin, before in ("|", "|&"), depth)
+    return cwd, oldpwd
 
 
 def main():

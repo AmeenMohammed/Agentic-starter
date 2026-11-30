@@ -32,9 +32,9 @@
     {"match": "^claude\\b.*(--dangerously-skip-permissions|--allow-dangerously-skip-permissions|--permission-mode[ =]bypassPermissions)\\b", "reason": "A nested agent never runs without its permission checks."}
   ],
   "ask_commands": [
-    {"match": "^(npm|pnpm|yarn|bun)\\s+(add|install|i)\\s+(?!-)\\S|^(python[\\d.]*\\s+(\\S+\\s+)*-m\\s+)?(pip3?|uv\\s+pip)\\s+install\\b|^(uv|poetry|cargo)\\s+add\\b|^go\\s+get\\b|^(gem|brew)\\s+install\\b", "reason": "Adding a dependency needs the human's approval (gate 1)."},
+    {"match": "^(npm|pnpm|yarn|bun)\\s+(add|install|i)\\b(\\s+-\\S+)*\\s+[^-\\s]|^(python[\\d.]*\\s+(\\S+\\s+)*-m\\s+)?(pip3?|uv\\s+pip)\\s+install\\b|^(uv|poetry|cargo)\\s+add\\b|^go\\s+get\\b|^(gem|brew)\\s+install\\b", "reason": "Adding a dependency needs the human's approval (gate 1)."},
     {"match": "^gh\\s+pr\\s+create\\b", "reason": "Opening a pull request needs the human's approval."},
-    {"match": "^curl\\b(?!.*\\b(localhost|127\\.0\\.0\\.1)\\b).*(\\s-X\\s*(POST|PUT|PATCH|DELETE)\\b|\\s(-d|--data\\S*|-F|--form)\\s)", "reason": "An HTTP write to an outside service needs the human's approval (gate 2)."}
+    {"match": "^curl\\b(?!.*\\b(localhost|127\\.0\\.0\\.1)\\b).*(\\s(-X|--request)[\\s=]*(POST|PUT|PATCH|DELETE)\\b|\\s-[a-zA-Z]*[dFT]|\\s--(data\\S*|form\\S*|json|upload-file)\\b)", "reason": "An HTTP write to an outside service needs the human's approval (gate 2)."}
   ],
   "mcp_write_words": ["create", "update", "delete", "remove", "set", "put", "post", "publish", "send", "mutation", "mutate", "upload", "deploy", "release", "commit", "push", "write", "import", "bulk", "archive", "move", "assign", "attach", "add", "merge", "transfer", "refund", "cancel", "charge", "pay", "execute", "exec", "bash", "shell", "comment", "reply", "invite", "share", "rename", "edit", "insert", "upsert", "drop", "truncate"],
   "mcp_allow": ["mcp__playwright*__browser_*"],

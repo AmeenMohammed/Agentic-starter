@@ -49,7 +49,8 @@ Ask with options and a recommendation. Record each answer in `.ai/APPROVALS.md` 
 exact action the human must take, then continue with work that does not depend on it.
 
 ## Hard rules
-- Never push, deploy, publish or merge. Never `git add -A` or `.`: stage explicit paths. Commit only after the
+- Never push, deploy, publish or merge: give the human the exact command to run in their own terminal (the
+  pre-push hook refuses a push from an agent's shell). Never `git add -A` or `.`: stage explicit paths. Commit only after the
   human approves the files and the message: one line, Conventional Commits, no Co-Authored-By.
 - Never read or write `.env` files or keys. Never write `.ai/.cache/` or `.git/`.
 - Edit `.ai/` files with the Edit or Write tool so the guards can check them. `.ai/APPROVALS.md`,

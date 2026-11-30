@@ -43,7 +43,7 @@ Details: [template/docs/workflow/LOOP.md](template/docs/workflow/LOOP.md).
 | `dot-claude/settings.json` | Hook wiring, deny rules, no commit attribution |
 | `dot-claude/hooks/policy.json` | The single list of protected paths, denied and asked commands, MCP write words |
 | `dot-claude/hooks/guard_bash.py` | Bash tripwire: push/deploy/publish, destructive git, writes to protected paths through redirects, `sh -c`, heredocs, `eval`, interpreters, cp/mv/sed -i/dd/… |
-| `dot-claude/hooks/guard_files.py` | Edit/Write guard: secrets, append-only ledgers, immutable ADRs, evidence-gated ticks, STATE word cap |
+| `dot-claude/hooks/guard_files.py` | Edit/Write guard: secrets, append-only ledgers, immutable ADRs, evidence-gated ticks, STATE word cap; Read/Grep guard: secrets at any depth |
 | `dot-claude/hooks/guard_mcp.py` | Denies MCP tools whose names write to outside systems unless allow-listed |
 | `dot-claude/hooks/stop_check.py` | Before a session ends: verify the tree or record why not (once per tree) |
 | `dot-claude/hooks/session_start.sh` | Prints STATE, the stamp status and config warnings at session start |
@@ -51,9 +51,9 @@ Details: [template/docs/workflow/LOOP.md](template/docs/workflow/LOOP.md).
 | `dot-claude/agents/` | `reviewer` (verdict), `defect-hunter` (plan-blind, no verdict), `researcher` (cited facts) |
 | `dot-claude/commands/` | `/brief` `/adr` `/plan-milestone` `/build-task` `/verify` `/review` `/second-opinion` `/recheck` `/retro` |
 | `dot-claude/skills/` | Own: `create-skill` (incl. pinning third-party skills), `guard-change`, `ui-state-coverage`. Pinned third-party: see below |
-| `.githooks/` | `pre-commit` (staged tree = verified tree, ledgers, ticks, approval rows), `commit-msg` |
+| `.githooks/` | `pre-commit` (staged tree = verified tree, ledgers, ticks, approval rows), `commit-msg`, `pre-push` (refuses a push from an agent's shell) |
 | `scripts/` | `verify.sh`, `project-checks.sh` (yours to fill), `setup.sh` |
-| `tests/workflow/run.py` | 190+ cases for every guard and check, run in a throwaway repository |
+| `tests/workflow/run.py` | 320 cases for every guard and check, run in a throwaway repository |
 | `.ai/` | STATE, BRIEF, APPROVALS, MISTAKES, HISTORY, CHECKLIST, PREVENTIONS, and templates for ADRs, milestones, evidence, findings |
 | `docs/workflow/` | LOOP (why), FORMATS (exact line formats), ENFORCEMENT (rule → layer, stated limits), ADAPTING |
 

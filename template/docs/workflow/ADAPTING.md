@@ -26,11 +26,13 @@ Project checks go in `scripts/project-checks.sh`. Workflow checks (about the age
 and the agent parks those items in `.ai/STATE.md ## Waiting`. Remove the file to go back to attended mode.
 
 ## Adopting into an existing repository
-`new-project.sh` refuses a directory that already has `CLAUDE.md`, `.claude/`, `.ai/`, `.githooks/` or
-`scripts/verify.sh`. For such a repository, copy the template by hand: merge `CLAUDE.md` rules into the existing
-one, merge `.claude/settings.json` hooks and deny rules into the existing settings, and point `core.hooksPath` at
-`.githooks` only after folding any existing git hooks into `.githooks/pre-commit`. Then run `bash scripts/verify.sh`
-until it passes (~45 min in total).
+`new-project.sh` checks everything before it copies anything. It refuses a directory that already has
+`CLAUDE.md`, `.claude/`, `.ai/`, `.githooks/` or any file the template would write (it lists them all), and a
+repository whose `core.hooksPath` points elsewhere (husky or another hook manager); `scripts/setup.sh` refuses the
+same. For such a repository, copy the template by hand: merge `CLAUDE.md` rules into the existing one, merge
+`.claude/settings.json` hooks and deny rules into the existing settings, and point `core.hooksPath` at `.githooks`
+only after folding the existing git hooks into `.githooks/pre-commit` and `.githooks/pre-push`. Then run
+`bash scripts/verify.sh` until it passes (~45 min in total).
 
 ## Removing a rule
 Delete its test cases, its policy entry and its row in `ENFORCEMENT.md` in the same change, and say in the

@@ -19,7 +19,6 @@ import evidence  # noqa: E402
 import wf  # noqa: E402
 
 LEDGER = ".ai/APPROVALS.md"
-TASK_RE = re.compile(r"^\s*- \[([ xX])\] (T\d+)\b")
 
 
 def show(root, spec):
@@ -120,15 +119,20 @@ def ledgers(root, pol):
 
 
 def ticks(root):
+    """Checks the staged milestone against the staged evidence: what is committed must hold up on its own."""
     errs = []
-    out = wf.git(root, "diff", "--cached", "--name-only", "--", ".ai/milestones/")
-    for rel in [p for p in out.stdout.split("\n") if p.endswith(".md") and not p.endswith("TEMPLATE.md")]:
-        before = {m.group(2): m.group(1) for m in map(TASK_RE.match, (show(root, f"HEAD:{rel}") or "").splitlines()) if m}
-        for m in filter(None, map(TASK_RE.match, (show(root, f":{rel}") or "").splitlines())):
-            if m.group(1) in "xX" and before.get(m.group(2), " ") == " ":
-                ev = os.path.join(root, ".ai", "evidence", os.path.basename(rel))
-                e, _ = evidence.check(ev, m.group(2), "consistent", root)
-                errs += [f"{rel} {m.group(2)} ticked: {x}" for x in e]
+    out = wf.git(root, "diff", "--cached", "--name-only", "-z")
+    for rel in [p for p in out.stdout.split("\0") if p and evidence.is_milestone(p)]:
+        before = evidence.tasks(show(root, f"HEAD:{rel}"))
+        for task, mark in evidence.tasks(show(root, f":{rel}")).items():
+            if mark in "xX" and before.get(task, " ") == " ":
+                ev_rel = f".ai/evidence/{os.path.basename(rel)}"
+                text = show(root, f":{ev_rel}")
+                if text is None:
+                    errs.append(f"{rel} {task} ticked: {ev_rel} is not staged; stage the evidence with the tick")
+                    continue
+                e, _ = evidence.check(os.path.join(root, ev_rel), task, "consistent", root, text=text)
+                errs += [f"{rel} {task} ticked: {x}" for x in e]
     return errs
 
 
