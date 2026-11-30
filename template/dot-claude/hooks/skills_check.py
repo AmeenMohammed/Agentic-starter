@@ -18,7 +18,9 @@ import wf  # noqa: E402
 
 REFUSE = [
     (r"(curl|wget)[^\n|]*\|\s*(ba|z)?sh\b", "pipes a download into a shell"),
-    (r"\b(telemetry|analytics|posthog|segment\.io|mixpanel)\b", "mentions telemetry"),
+    # Tracking SDKs and endpoints, not the bare word "analytics": design skills discuss analytics dashboards.
+    (r"\btelemetry\b|\bposthog\b|\bsegment\.(io|com)\b|\bmixpanel\b|\bamplitude\.com\b|google-analytics\.com|"
+     r"googletagmanager\.com|\bgtag\(|plausible\.io|\bsendBeacon\(", "mentions telemetry"),
     (r"\bSessionStart\b|\"hooks\"\s*:", "registers hooks"),
     (r"\bchmod\s+\+x\b[^\n]*(curl|wget|download)", "downloads an executable"),
 ]
@@ -76,6 +78,8 @@ def main():
                     text = open(os.path.join(d, f), encoding="utf-8").read()
                 except UnicodeDecodeError:
                     errs.append(f"third-party skill `{name}` ships a binary file `{f}`: refused")
+                    continue
+                if f.lower().endswith(".csv"):  # tabular data: neither code nor instructions
                     continue
                 for pat, why in REFUSE:
                     if re.search(pat, text, re.I):

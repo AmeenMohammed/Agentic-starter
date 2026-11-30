@@ -67,6 +67,17 @@ exact action the human must take, then continue with work that does not depend o
 - After two word-level patch rounds on the same check, stop patching: redesign the check around an exact format
   and write the misses it still has down as stated limits.
 
+## Skills
+Skills load when the work matches; this file still wins over them.
+- **Loop:** `verification-before-completion` before claiming anything works; `ui-state-coverage` before reviewing a
+  UI task; `using-git-worktrees` for parallel work (worktrees go in the ignored `.worktrees/`).
+- **Design:** `impeccable` (design, critique, polish), `emil-design-eng` (interaction and motion craft),
+  `taste-skill` (a visual direction for new pages), `ui-ux-pro-max` (style, palette and font search).
+- **Talk:** `caveman` compresses chat replies only. Evidence, findings, verdicts, APPROVALS rows, commit messages
+  and the output contract keep their exact formats.
+- Third-party skills are pinned in `skills-lock.json` and never edited in place: an update is a re-pin (skill
+  `create-skill`). A skill's script that downloads a package (`npx`, `dlx`, `bunx`) asks first (gate 1).
+
 ## Changing the workflow
 Workflow changes are gate 5. Use skill `guard-change`: failing case in `tests/workflow/run.py` first, deny over
 ask for anything that matters, one source of truth for protected paths (`.claude/hooks/policy.json`), fail closed.

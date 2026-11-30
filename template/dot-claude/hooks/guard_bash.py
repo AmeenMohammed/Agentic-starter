@@ -508,6 +508,43 @@ def code_from_flags(argv, flags):
     return codes, rest
 
 
+NPX_VALUE_FLAGS = {"-p", "--package", "-c", "--call", "--cache", "--registry", "--userconfig"}
+
+
+def package_runner(name, args):
+    """`npx <bin>` runs a project dependency when node_modules/.bin has it; otherwise it downloads the newest
+    published package and runs it, unpinned. `bunx` and `pnpm|yarn dlx` always fetch."""
+    if name in ("pnpm", "yarn") and args[:1] == ["dlx"]:
+        fetched = True
+    elif name == "bunx":
+        fetched = True
+    elif name == "npx":
+        pkgs, binary, i = [], None, 0
+        while i < len(args):
+            a = args[i]
+            if a in ("-p", "--package"):
+                pkgs.append(args[i + 1] if i + 1 < len(args) else "")
+                i += 2
+                continue
+            if a.startswith("--package="):
+                pkgs.append(a.split("=", 1)[1])
+            elif a in NPX_VALUE_FLAGS:
+                i += 2
+                continue
+            elif not a.startswith("-"):
+                binary = a
+                break
+            i += 1
+        bins = os.path.join(ROOT, "node_modules", ".bin")
+        local = binary is not None and not pkgs and os.path.isfile(os.path.join(bins, binary))
+        fetched = not local and (binary is not None or bool(pkgs))
+    else:
+        return
+    if fetched:
+        add("ask", f"`{name}` would download and run a package that is not a project dependency, at whatever version "
+                   "is newest (gate 1). Add it as a pinned dependency, or get the human's approval for this run.")
+
+
 def command(argv, cwd, stdin_bodies, piped_in, depth):
     argv = strip_prefix(argv)
     if not argv:
@@ -522,6 +559,7 @@ def command(argv, cwd, stdin_bodies, piped_in, depth):
     for rule in POL["ask_commands"]:
         if re.search(rule["match"], simple):
             add("ask", rule["reason"])
+    package_runner(name, args)
 
     if not (name == "git" and args[:1] == ["check-ignore"]):
         secret_words(args, cwd)

@@ -17,6 +17,7 @@ holds, so nobody mistakes a written rule for an enforced one. Every row marked w
 | Accepted ADRs are immutable | yes | `guard_files` | — | — | — |
 | Workflow files need approval (gate 5) | yes | `guard_bash` + `guard_files` ask | pre-commit `staged` (row added in the same commit) | — | — |
 | Dependencies, PRs, outside HTTP writes need approval | yes | `guard_bash` ask | — | — | — |
+| No unpinned package downloads (`npx` of a non-dependency, `bunx`, `dlx`) | yes | `guard_bash` ask | — | — | — |
 | MCP tools that write to outside systems | yes | `guard_mcp` deny unless `mcp_allow` | — | — | — |
 | Codex runs read-only; no nested agent without permissions | yes | `guard_bash` deny | — | — | — |
 | An ask nobody can see becomes a deny | — | `wf.emit` (bypass or unattended) | — | — | — |
@@ -53,3 +54,8 @@ These are known gaps, written down so they are not mistaken for protection:
 9. **Hooks run only while `.claude/settings.json` is valid.** verify (`config_check`) and the SessionStart hook
    both report a broken config, but a session started with broken settings runs unguarded until it is fixed.
 10. **The human can bypass git hooks** (`--no-verify`). That is their call; the agent cannot.
+11. **A pinned skill's scripts are trusted once pinned.** `skills_check` refuses binaries, hook registration,
+    piped installers and known tracking SDKs, and pins every file, but it does not read what a script does at run
+    time. Two bundled skills reach the network by design: `taste-skill`'s `assets.mjs` searches Openverse and
+    Wikimedia for openly licensed images, and its `inspect.mjs` starts the local Chrome. Read a skill's scripts
+    again before re-pinning it.
