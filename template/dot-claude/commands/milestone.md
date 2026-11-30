@@ -1,0 +1,77 @@
+---
+description: Run one milestone start to finish — plan, then build, review and commit each task, then close it. Stops only for the human's decisions and commit approvals. Run it again to resume.
+argument-hint: "[milestone goal] (empty: resume the active milestone)"
+---
+
+Goal: $ARGUMENTS
+
+This command chains the loop for one milestone without handing back between steps. Each phase follows the
+current text of its own command (`/plan-milestone`, `/build-task`, `/review`), never a shortened version, and
+CLAUDE.md wins over all of them. Every step leaves its result in `.ai/`, so a new session running `/milestone`
+picks up where the last one stopped.
+
+## 0. Find where things stand
+Read `.ai/STATE.md`, `.ai/BRIEF.md` and the newest `.ai/milestones/M<n>.md` (never a `*TEMPLATE*` file).
+- **No brief:** stop and ask the human to run `/brief` first. A milestone planned without one is guesswork.
+- **An active milestone** (`Status: approved` or `building`): resume it. If a goal was given and it differs from
+  its Goal, ask: finish the active one first, or park it in STATE `## Waiting` and plan the new one. The cursor:
+  1. a task ticked in the working copy but not in HEAD (`git diff HEAD -- .ai/milestones/M<n>.md` shows the
+     tick) is reviewed but uncommitted: do its commit step (2.3) first;
+  2. otherwise the first unticked task;
+  3. every task ticked and committed: go to Close.
+- **No milestone, or the newest is `done`:** plan a new one. With no goal given, propose one from the brief's
+  Outcomes (the thinnest slice that works end to end) and ask before planning it.
+
+**Clean start.** Run `git status --short`. Verify fingerprints the whole working tree and pre-commit compares it
+with the staged tree, so a change this milestone did not make would block every commit. If one is there, stop and
+ask the human to commit it or set it aside (agents cannot stash). Changes from the task being resumed are fine.
+
+## 1. Plan — checkpoint: the human approves the plan
+Follow `.claude/commands/plan-milestone.md`. Ask all open decisions in one message, each with options and a
+recommendation. Do not build anything until the milestone says `Status: approved` with the human's words.
+Then set `Status: building`.
+
+## 2. Each task, in order — checkpoint: the human approves each commit
+For every unticked task T<k>, first to last:
+
+1. **Build.** Follow `.claude/commands/build-task.md` steps 1–4. Its step 5 hands over to review: continue here.
+2. **Review.** Follow `.claude/commands/review.md` from step 1 through the tick, fix rounds included.
+3. **Commit.**
+   - Run `git status --short`. Stage this task's files by explicit path: its code and tests,
+     `.ai/milestones/M<n>.md`, `.ai/evidence/M<n>.md`, `.ai/STATE.md`, and any `.ai/APPROVALS.md` row it added.
+     A change this task did not make is not yours, and verify already covered it, so the commit cannot leave it
+     out: stop and ask the human.
+   - Show the human the staged files, a one-line Conventional Commits message, and the verdict with its reviewed
+     tree. Ask: "Commit T<k>?"
+   - Yes: `git commit -m "<message>"`. Changes requested: apply them and ask again. A pre-commit failure: read
+     its message and fix the cause. A fix to `.ai/` only is restaged; a fix that changes code changes the tree,
+     so it goes back to step 2 as a fix round.
+4. **Next.** Set STATE `## Now` to the next task, then continue with it.
+
+## Stop and ask, never decide alone
+A CLAUDE.md gate without a recorded approval · the budget would break or an unrelated area would change · three
+fix rounds without approval · three failed verify attempts on one cause · a criterion no check can prove ·
+requirements that conflict. Park the item in STATE `## Waiting` with the exact action the human must take. If a
+later task does not depend on it, continue with that task; otherwise stop.
+
+When no human can answer (unattended mode, or a guard turned an ask into a deny), never commit: park
+"commit T<k>" in `## Waiting` with the staged files and message, and stop. The next task would otherwise build on
+an uncommitted tree.
+
+A long session loses detail. After any commit the work can resume cleanly: if the session is long, say so and
+suggest the human start a new one and run `/milestone`.
+
+## 3. Close — when every task is ticked and committed
+1. Run `/retro` for each rejected review, human correction or repeated mistake in this milestone. A prevention it
+   adds can be a real test, so it comes before the final verify.
+2. Run `bash scripts/verify.sh` on the final tree. A FAIL caused by a retro test is fixed now (failing input
+   first); a FAIL in a task's code is a fix round of that task.
+3. Set the milestone's `Status: done`.
+4. Append to `.ai/HISTORY.md`: `## M<n> <title> — done YYYY-MM-DD`, then the goal, each task with its commit
+   hash, the decisions made, what was left in STATE `## Next`, and any MISTAKES entries recorded.
+5. Trim STATE to under its word cap: finished detail now lives in HISTORY. Set `## Now` to
+   "M<n> done. Next: try it, then `/milestone <next goal>`".
+6. Run `git status --short` and stage every file steps 1–5 changed, retro tests included. Show the files and
+   ask for approval to commit `docs: close M<n>` (or `test: ...` when a retro added a test).
+7. Hand over: what now works, how to try it yourself (exact commands or URL, with a time), the exact push
+   command for the human's own terminal, and a suggested next milestone from the brief's Outcomes.

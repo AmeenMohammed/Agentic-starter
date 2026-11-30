@@ -677,7 +677,10 @@ NPX_VALUE_FLAGS = {"-p", "--package", "-c", "--call", "--cache", "--registry", "
 
 def package_runner(name, args):
     """`npx <bin>` runs a project dependency when node_modules/.bin has it; otherwise it downloads the newest
-    published package and runs it, unpinned. `bunx` and `pnpm|yarn dlx` always fetch."""
+    published package and runs it, unpinned. `npm exec` behaves like npx; `bunx` and `pnpm|yarn dlx` always fetch."""
+    shown = name
+    if name == "npm" and args[:1] in (["exec"], ["x"]):
+        shown, name, args = f"npm {args[0]}", "npx", args[1:]
     if name in ("pnpm", "yarn") and args[:1] == ["dlx"]:
         fetched = True
     elif name == "bunx":
@@ -705,7 +708,7 @@ def package_runner(name, args):
     else:
         return
     if fetched:
-        add("ask", f"`{name}` would download and run a package that is not a project dependency, at whatever version "
+        add("ask", f"`{shown}` would download and run a package that is not a project dependency, at whatever version "
                    "is newest (gate 1). Add it as a pinned dependency, or get the human's approval for this run.")
 
 
@@ -739,19 +742,38 @@ def sed_cmd(args, cwd):
         if a == "--":
             files.extend(args[k + 1:])
             break
-        if a in ("-e", "--expression", "-f", "--file") or (re.match(r"^-[a-zA-Z]*[ef]$", a) and not a.startswith("--")):
+        if a in ("--expression", "--file"):
             has_script = True
-            if not a.endswith(("f", "file")) and k + 1 < len(args):
+            if a == "--expression" and k + 1 < len(args):
                 scripts.append(args[k + 1])
             k += 2
+            continue
+        if re.match(r"^-[^-]", a):
+            # Short flags combine and take their value attached or as the next word: `-ne'w f'` is -n -e 'w f'.
+            step, j = 1, 1
+            while j < len(a):
+                c = a[j]
+                if c in "ef":
+                    has_script = True
+                    val = a[j + 1:]
+                    if not val and k + 1 < len(args):
+                        val, step = args[k + 1], 2
+                    if c == "e":
+                        scripts.append(val)
+                    break
+                if c == "i":
+                    break
+                if c == "l":
+                    step = 2 if j + 1 == len(a) else 1
+                    break
+                j += 1
+            k += step
             continue
         if a.startswith("--expression="):
             has_script = True
             scripts.append(a.split("=", 1)[1])
         elif a.startswith("--file="):
             has_script = True
-        elif a == "-l":
-            k += 1
         elif not (a.startswith("-") and a != "-"):
             files.append(a)
         k += 1

@@ -6,20 +6,20 @@ holds, so nobody mistakes a written rule for an enforced one. Every row marked w
 
 | Rule | CLAUDE.md | Guard (Claude Code hook) | Git hook | verify.sh | Reviewer |
 |---|---|---|---|---|---|
-| No push, deploy, publish, merge, infra change | yes | `guard_bash` deny (also through `npx`/`dlx`, `env -S`, git aliases) + `permissions.deny` | `pre-push` refuses when `CLAUDECODE` is set | — | — |
+| No push, deploy (preview deploys too), publish, merge, infra change | yes | `guard_bash` deny (also through `npx`/`dlx`, `env -S`, git aliases, global options before the action) + `permissions.deny` | `pre-push` refuses when `CLAUDECODE` is set | — | — |
 | No `git add -A`/`.`, stash, `reset --hard`, `clean -f`, `--no-verify`, `HUSKY=0`, hooksPath change (abbreviated options too) | yes | `guard_bash` deny | — | hooksPath checked | — |
 | No history plumbing (`commit-tree`, `update-ref`, `fast-import`, `replace`, `filter-branch`) | yes | `guard_bash` deny | — | — | — |
 | Commit, pull, cherry-pick, revert, rebase only with the human's approval | yes | `guard_bash` ask | — | — | — |
-| Commit message: one line, Conventional, no Co-Authored-By | yes | — | `commit-msg` | — | — |
-| Never read or write secrets (by name, at any depth) | yes | `guard_bash` deny; `guard_files` deny on Edit/Write and Read/Grep; `Read(./.env…)` deny rules | pre-commit refuses staged secrets | — | — |
+| Commit message: one line, Conventional (`fixup!`/`squash!` of one too), no Co-Authored-By anywhere in the file | yes | — | `commit-msg` | — | — |
+| Never read or write secrets (by name, at any depth) | yes | `guard_bash` deny; `guard_files` deny on Edit/Write and Read/Grep (a Grep glob that names a secret too); `Read(./.env…)` deny rules | pre-commit refuses staged secrets | — | — |
 | `.ai/.cache/` and `.git/` are never written by the agent | yes | `guard_bash` + `guard_files` deny | — | — | — |
 | The user's `~/.claude` settings and hooks are never written | yes | `guard_bash` + `guard_files` deny | — | — | — |
 | `.ai/` edited only with Edit/Write (except `.ai/evidence/`) | yes | `guard_bash` deny | — | — | — |
 | Ledgers are append-only | yes | `guard_files` | pre-commit `ledgers` | — | — |
 | Accepted ADRs are immutable | yes | `guard_files` | — | — | — |
 | Workflow files need approval (gate 5) | yes | `guard_bash` + `guard_files` ask | pre-commit `staged` (row added in the same commit) | — | — |
-| Dependencies, PRs, outside HTTP writes need approval | yes | `guard_bash` ask | — | — | — |
-| No unpinned package downloads (`npx` of a non-dependency, `bunx`, `dlx`) | yes | `guard_bash` ask | — | — | — |
+| Dependencies, PRs, outside HTTP writes need approval (a localhost URL exempts a write only when no other URL is present) | yes | `guard_bash` ask | — | — | — |
+| No unpinned package downloads (`npx`/`npm exec` of a non-dependency, `bunx`, `dlx`) | yes | `guard_bash` ask | — | — | — |
 | MCP tools that write to outside systems | yes | `guard_mcp` deny unless `mcp_allow` | — | — | — |
 | Codex runs read-only; no nested agent without permissions | yes | `guard_bash` deny | — | — | — |
 | An ask nobody can see becomes a deny | — | `wf.emit` (bypass or unattended) | — | — | — |
@@ -46,7 +46,9 @@ These are known gaps, written down so they are not mistaken for protection:
    anything is refused, even when it only reads that path and writes elsewhere. Use the Read tool to read.
 3. **Secrets are recognised by file name** (`policy.json` `secrets`), at any depth. A secret in
    `config/prod.yaml` is not; add your project's secret paths to the policy. In shell commands, loose patterns
-   (`*.key`, `id_rsa*`) count only for files that exist, so text like `event.key` is not refused.
+   (`*.key`, `id_rsa*`) count only for files that exist, so text like `event.key` is not refused. A Grep over a
+   directory with no glob naming a secret relies on Grep honouring `.gitignore`, which lists the env-file family.
+   A curl write to a host written without `http(s)://` passes when the command also holds a localhost URL.
 4. **A push the Bash guard cannot read is caught only by `pre-push`.** A push from a script file, an interpreter
    or an alias defined elsewhere passes the guard; `pre-push` refuses it because Claude Code sets `CLAUDECODE=1` in
    every shell it starts. A push that also passes `--no-verify` that way skips `pre-push` too.

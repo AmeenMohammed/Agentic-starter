@@ -6,6 +6,7 @@ must keep every earlier line, an Accepted ADR only changes its Status line to `S
 one never changes, a milestone task is ticked only with evidence (evidence.py --for-tick), and workflow files ask
 the human.
 """
+import fnmatch
 import os
 import re
 import sys
@@ -18,6 +19,16 @@ wf.fail_closed()
 
 STATUS_RE = re.compile(r"^Status: (.+)$")
 SECRET_MSG = "may hold secrets: agents never read or write it. Ask the human for the value, or use the matching .env.example."
+
+
+def secret_glob(glob, pol):
+    """A Grep glob selects secrets when it would match a file named like one (`**/.env`, `*.pem`). A glob of only
+    wildcards (`*`) is left alone: it names no file, and searching a whole tree is normal work."""
+    base = glob.rsplit("/", 1)[-1].lower()
+    if not re.sub(r"[*?\[\]{}!,]", "", base):
+        return False
+    samples = [p.replace("*", "x").lower() for p in pol["secrets"]]
+    return any(fnmatch.fnmatchcase(s, base) and wf.is_secret(s, pol) for s in samples)
 
 
 def new_content(tool, ti, old):
@@ -48,6 +59,8 @@ def main():
     rel = wf.rel_path(full, root)
     if wf.is_secret(rel if rel is not None else os.path.basename(full), pol):
         wf.emit(event, "deny", f"`{rel or full}` {SECRET_MSG}")
+    if tool == "Grep" and secret_glob(ti.get("glob") or "", pol):
+        wf.emit(event, "deny", f"Grep glob `{ti['glob']}` selects secret files: {SECRET_MSG}")
     if tool in ("Read", "Grep"):
         sys.exit(0)
     if wf.user_safety_path(full):

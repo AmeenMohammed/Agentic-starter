@@ -29,13 +29,16 @@ if [ -n "$clash" ]; then
   echo "Nothing was copied. Merge by hand (template/docs/workflow/ADAPTING.md)." >&2
   exit 1
 fi
+# setup.sh reads the effective value, global and system config included, so this preflight does too.
 if git -C "$target" rev-parse --git-dir >/dev/null 2>&1; then
   hp="$(git -C "$target" config --get core.hooksPath || true)"
-  if [ -n "$hp" ] && [ "$hp" != ".githooks" ]; then
-    echo "refusing: $target sets core.hooksPath to \`$hp\` (husky or another hook manager); the workflow's" >&2
-    echo "hooks would replace those. Nothing was copied. Merge by hand (template/docs/workflow/ADAPTING.md)." >&2
-    exit 1
-  fi
+else
+  hp="$(git config --global --get core.hooksPath || git config --system --get core.hooksPath || true)"
+fi
+if [ -n "$hp" ] && [ "$hp" != ".githooks" ]; then
+  echo "refusing: core.hooksPath is \`$hp\` for $target (husky, a hook manager or a global setting); the" >&2
+  echo "workflow's hooks would replace those. Nothing was copied. Merge by hand (template/docs/workflow/ADAPTING.md)." >&2
+  exit 1
 fi
 
 run() { if [ "$dry" -eq 1 ]; then echo "would: $*"; else "$@"; fi; }

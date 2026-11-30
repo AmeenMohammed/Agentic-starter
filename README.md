@@ -15,8 +15,11 @@ cd ~/work/my-project
 $EDITOR scripts/project-checks.sh       # your lint/test/build commands (~15 min)
 bash scripts/verify.sh                  # must end: RESULT: PASS — stamped tree <fp>
 git add -A && git commit -m "chore: start project from agentic-starter"
-claude                                  # then: /brief, /plan-milestone, /build-task T1, /review T1
+claude                                  # then: /brief, then /milestone <goal>
 ```
+`/milestone <goal>` runs one milestone start to finish: plan (you approve), then build, review and commit each task
+(you approve each commit), then close it into `.ai/HISTORY.md`. Run `/milestone` again to resume. The steps also
+run one at a time: `/plan-milestone`, `/build-task T<k>`, `/review T<k>`.
 Needs `git`, `bash` and `python3` (3.8 or later, standard library only).
 
 ## The loop
@@ -49,7 +52,7 @@ Details: [template/docs/workflow/LOOP.md](template/docs/workflow/LOOP.md).
 | `dot-claude/hooks/session_start.sh` | Prints STATE, the stamp status and config warnings at session start |
 | `dot-claude/hooks/{wf,evidence,approvals,config_check,skills_check}.py` | Shared library and the checks behind verify and pre-commit |
 | `dot-claude/agents/` | `reviewer` (verdict), `defect-hunter` (plan-blind, no verdict), `researcher` (cited facts) |
-| `dot-claude/commands/` | `/brief` `/adr` `/plan-milestone` `/build-task` `/verify` `/review` `/second-opinion` `/recheck` `/retro` |
+| `dot-claude/commands/` | `/brief` `/milestone` `/adr` `/plan-milestone` `/build-task` `/verify` `/review` `/second-opinion` `/recheck` `/retro` |
 | `dot-claude/skills/` | Own: `create-skill` (incl. pinning third-party skills), `guard-change`, `ui-state-coverage`. Pinned third-party: see below |
 | `.githooks/` | `pre-commit` (staged tree = verified tree, ledgers, ticks, approval rows), `commit-msg`, `pre-push` (refuses a push from an agent's shell) |
 | `scripts/` | `verify.sh`, `project-checks.sh` (yours to fill), `setup.sh` |

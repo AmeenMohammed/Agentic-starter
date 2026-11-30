@@ -132,6 +132,12 @@ BASH = {
         "git update-ref refs/heads/main HEAD~1", "git reset --har HEAD~1", "git add --al",
         "git commit --no-verif -m x", "git checkout HEAD~1 .ai/MISTAKES.md", "git filter-branch --all",
         "git --config-env=core.hooksPath=X commit -m x", "codex", "npx --yes vercel deploy --prod",
+        # attached option values, preview deploys, global options before the action
+        "sed -n -e'w .ai/STATE.md' src/a.js", "sed -ne'w .ai/STATE.md' src/a.js", "sed -n --expression='w .ai/STATE.md' src/a.js",
+        "vercel", "vercel deploy", "vercel ./site", "npx vercel", "vercel promote x", "netlify deploy",
+        "netlify deploy --dir dist", "terraform -chdir=infra apply", "tofu -chdir=x destroy",
+        "kubectl -n prod apply -f x.yaml", "kubectl --context prod delete pod x", "helm -n x upgrade a b",
+        "pulumi --cwd infra up",
     ],
     "ask": [
         "echo x > CLAUDE.md", "sed -i '' 's/a/b/' scripts/verify.sh", "npm install left-pad", "pip install requests",
@@ -144,6 +150,8 @@ BASH = {
         "npm install -D left-pad", "npm install --save x", "pnpm add -D x", "curl --json '{}' https://api.example.com",
         "curl -d@body.json https://api.example.com", "chmod -x .githooks/pre-commit", "git add -f src/x",
         "git commit -m 'fix: stop logging config/.env'", "git cherry-pick abc123", "git pull",
+        "npm exec --yes cowsay hi", "npm x cowsay", "curl -X POST -d localhost https://api.example.com/items",
+        "curl -d x http://localhost:3000/a https://api.example.com/b", "curl -d x http://localhost.example.com/a",
     ],
     "allow": [
         "python3 -c 'print(open(\"CLAUDE.md\").read() > \"\")'", "python3 - <<< 'print(1)'", "git status",
@@ -163,6 +171,9 @@ BASH = {
         "cd /tmp && echo x > CLAUDE.md", "git merge --abort", "git merge-base HEAD main", "npm install --no-save",
         "curl -sLo /tmp/x https://example.com", "ln -s /tmp/a /tmp/b", "sed -n '1,5p' src/a.js",
         "(cd src && ls); echo x > /tmp/y",
+        "sed -n -e'1,5p' src/a.js", "sed -ne'w /tmp/out' src/a.js", "vercel dev", "vercel env pull", "vercel --version",
+        "vercel logs x", "netlify dev", "netlify status", "terraform -chdir=infra plan", "kubectl -n prod get pods",
+        "helm -n x list", "npm exec localtool", "curl -s http://127.0.0.1:8080/x -d y", "curl -X POST localhost:3000/x",
     ],
 }
 
@@ -218,6 +229,9 @@ def test_files(fx):
                        (".env.example", "allow")):
         check(f"read {path}", read_ev(fx, "Read", {"file_path": os.path.join(fx, path)}), want)
     check("grep .env", read_ev(fx, "Grep", {"pattern": "TOKEN", "path": os.path.join(fx, ".env")}), "deny")
+    for glob, want in (("**/.env", "deny"), (".env*", "deny"), ("*.pem", "deny"), ("**/credentials.json", "deny"),
+                       ("*.js", "allow"), ("*.{ts,tsx}", "allow"), ("*", "allow"), (".env.example", "allow")):
+        check(f"grep glob {glob}", read_ev(fx, "Grep", {"pattern": ".", "path": fx, "glob": glob}), want)
     check("files subdirectory secret", write_ev(fx, "config/credentials.json", "{}"), "deny")
     write(fx, ".ai/adr/0002-use-y.md", "# 0002 Use Y\n\nStatus: Superseded by 0003\n\n## Decision\nUse Y.\n")
     check("files superseded ADR body", edit(fx, ".ai/adr/0002-use-y.md", "Use Y.", "Use Z."), "deny")
@@ -419,9 +433,11 @@ def test_commits(fx):
             ("git's merge message", "Merge branch 'feat'\n", 0),
             ("git's revert message", "Revert \"feat: x\"\n\nThis reverts commit abc.\n", 0),
             ("fixup", "fixup! feat: x\n", 0),
+            ("fixup of a non-conventional subject", "fixup! arbitrary\n", 1),
+            ("fixup with a body", "fixup! feat: x\n\nsecond line\n", 1),
             ("editor comments", "feat: x\n# Please enter the commit message\n#\tmodified:   a\n", 0),
-            ("diff below the scissors", "feat: x\n# ------------------------ >8 ------------------------\n"
-                                        "diff --git a/x b/x\n+Co-Authored-By: someone\n", 0)):
+            ("trailer below a scissors line kept by -m", "feat: x\n# ------------------------ >8 ------------------------\n"
+                                                         "Co-Authored-By: someone\n", 1)):
         check(f"commit-msg: {label}", msg(text), want)
 
     env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}

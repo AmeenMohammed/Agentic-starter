@@ -7,7 +7,7 @@ the exact formats (FORMATS) and what is enforced where (ENFORCEMENT); these are 
 1. Read `.ai/STATE.md` (the SessionStart hook prints it). `## Now` is where work stands; `## Waiting` is what only
    the human can unblock.
 2. Read `.ai/BRIEF.md` and the active milestone in `.ai/milestones/`. No brief yet: run `/brief`. No milestone:
-   `/plan-milestone`.
+   `/milestone <goal>` runs one start to finish (or `/plan-milestone` to only plan it).
 3. Read `.ai/CHECKLIST.md` before building and `.ai/PREVENTIONS.md` before touching an area it names.
 
 ## The loop
