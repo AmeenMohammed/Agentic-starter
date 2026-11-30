@@ -1,0 +1,55 @@
+# What is enforced where
+
+A rule held only in `CLAUDE.md` depends on the agent remembering it. This table says which rules a script also
+holds, so nobody mistakes a written rule for an enforced one. Every row marked with a script has cases in
+`tests/workflow/run.py`.
+
+| Rule | CLAUDE.md | Guard (Claude Code hook) | Git hook | verify.sh | Reviewer |
+|---|---|---|---|---|---|
+| No push, deploy, publish, merge, infra change | yes | `guard_bash` deny + `permissions.deny` | — | — | — |
+| No `git add -A`/`.`, stash, `reset --hard`, `clean -f`, `--no-verify`, `HUSKY=0`, hooksPath change | yes | `guard_bash` deny | — | hooksPath checked | — |
+| Commit only with the human's approval | yes | `guard_bash` ask on `git commit` | — | — | — |
+| Commit message: one line, Conventional, no Co-Authored-By | yes | — | `commit-msg` | — | — |
+| Never read or write secrets | yes | `guard_bash` + `guard_files` deny; `Read(./.env…)` deny rules | pre-commit refuses staged secrets | — | — |
+| `.ai/.cache/` and `.git/` are never written by the agent | yes | `guard_bash` + `guard_files` deny | — | — | — |
+| `.ai/` edited only with Edit/Write (except `.ai/evidence/`) | yes | `guard_bash` deny | — | — | — |
+| Ledgers are append-only | yes | `guard_files` | pre-commit `ledgers` | — | — |
+| Accepted ADRs are immutable | yes | `guard_files` | — | — | — |
+| Workflow files need approval (gate 5) | yes | `guard_bash` + `guard_files` ask | pre-commit `staged` (row added in the same commit) | — | — |
+| Dependencies, PRs, outside HTTP writes need approval | yes | `guard_bash` ask | — | — | — |
+| MCP tools that write to outside systems | yes | `guard_mcp` deny unless `mcp_allow` | — | — | — |
+| Codex runs read-only; no nested agent without permissions | yes | `guard_bash` deny | — | — | — |
+| An ask nobody can see becomes a deny | — | `wf.emit` (bypass or unattended) | — | — | — |
+| A crashing guard denies | — | `wf.fail_closed` | — | — | — |
+| Done means verified + reviewed on the same tree | yes | `guard_files` tick check | pre-commit `ticks` | — | verdict |
+| The committed tree is the verified tree | yes | — | pre-commit `check-stamp --staged` | writes stamp | runs verify |
+| Session ends verified or with the gap recorded | yes | `stop_check` (once per tree) | — | — | — |
+| STATE.md stays small | yes | `guard_files` word cap | — | `check-state` | — |
+| Guards are actually wired | — | — | — | `config_check` | — |
+| Third-party skills pinned and clean | yes | — | — | `skills_check` | — |
+| Failing check first; tests not vacuous | yes | — | — | — | checklist + review |
+| Smallest change, existing patterns, no stray files | yes | — | — | — | review |
+
+## Stated limits
+These are known gaps, written down so they are not mistaken for protection:
+
+1. **The Bash guard reads command text; it is not a sandbox.** It does not see inside a script file that is
+   written and then run, paths built at run time, targets fed through `xargs`, archives extracted with
+   `tar`/`unzip`, or `patch`/`git apply` contents. Pre-commit still catches gated paths at commit time.
+2. **Interpreter code is checked by mention plus write mechanism.** Code that names a protected path and can write
+   anything is refused, even when it only reads that path and writes elsewhere. Use the Read tool to read.
+3. **Secrets are recognised by file name** (`policy.json` `secrets`). A secret in `config/prod.yaml` is not.
+   Add your project's secret paths to the policy.
+4. **The ledgers and evidence trust their writer.** A builder could hand-write a review section or an approval row.
+   The reviewer report is bound to a tree fingerprint, pre-commit prints the approval rows for the human, and the
+   human approves each commit, but none of these proves who wrote a line.
+5. **The verify stamp trusts verify.sh.** A script run from a file could forge it; the guards only stop direct
+   writes. Pre-commit recomputes the fingerprint but does not rerun the checks.
+6. **The MCP guard matches tool names.** A tool that writes under a read-sounding name passes; a read tool with a
+   write word in its name is denied until it is added to `mcp_allow`.
+7. **Path matching is case-insensitive** (macOS default). On a case-sensitive file system, `claude.md` is
+   protected too: over-protection, not a gap.
+8. **Bypass and unattended modes deny every ask.** Work that needs approval parks in STATE `## Waiting`.
+9. **Hooks run only while `.claude/settings.json` is valid.** verify (`config_check`) and the SessionStart hook
+   both report a broken config, but a session started with broken settings runs unguarded until it is fixed.
+10. **The human can bypass git hooks** (`--no-verify`). That is their call; the agent cannot.

@@ -1,0 +1,42 @@
+{
+  "hard": [".ai/.cache/", ".git/"],
+  "secrets": [".env", ".env.*", "*.pem", "*.key", "*.p8", "*.p12", "*.pfx", "id_rsa*", "id_ed25519*", ".dev.vars", ".npmrc", ".netrc", "credentials.json", "service-account*.json"],
+  "secret_ok": [".env.example", ".env.sample", ".env.template"],
+  "gated": [
+    ".claude/",
+    "dot-claude/",
+    ".githooks/",
+    "CLAUDE.md",
+    "AGENTS.md",
+    "skills-lock.json",
+    "scripts/verify.sh",
+    "scripts/project-checks.sh",
+    "scripts/setup.sh",
+    "tests/workflow/"
+  ],
+  "append_only": [".ai/APPROVALS.md", ".ai/MISTAKES.md", ".ai/HISTORY.md"],
+  "bash_edit_only": [".ai/"],
+  "bash_edit_ok": [".ai/evidence/"],
+  "required_deny": [
+    "Bash(git push:*)",
+    "Bash(git reset --hard:*)",
+    "Read(./.env)",
+    "Read(./.env.local)",
+    "Read(./.env.production)"
+  ],
+  "deny_commands": [
+    {"match": "^(npm|pnpm|yarn|bun)\\s+(\\S+\\s+)*publish\\b|^(cargo\\s+publish|twine\\s+upload|gem\\s+push|docker\\s+push)\\b", "reason": "Publishing a package or image is the human's action."},
+    {"match": "^(terraform|tofu)\\s+(apply|destroy|import)\\b|^pulumi\\s+(up|destroy)\\b|^kubectl\\s+(apply|create|delete|replace|patch|scale|rollout|set|edit)\\b|^helm\\s+(install|upgrade|uninstall|rollback)\\b", "reason": "Changing real infrastructure is the human's action."},
+    {"match": "^((npx|bunx)\\s+|(pnpm|yarn)\\s+(exec\\s+|dlx\\s+)?)?(vercel\\b.*\\s--prod\\b|netlify\\s+deploy\\b.*\\s--prod\\b|fly(ctl)?\\s+deploy\\b|wrangler\\s+(deploy|publish|secret\\s+put)\\b|firebase\\s+deploy\\b|eas\\s+(submit|update)\\b|shopify\\s+(app\\s+(deploy|release)|theme\\s+(push|publish|delete)))", "reason": "Deploying or publishing to a live environment is the human's action."},
+    {"match": "^gh\\s+(pr\\s+merge|release\\s+create|repo\\s+(delete|create|edit))\\b|^gh\\s+api\\b.*\\s(-X|--method)\\s*(POST|PUT|PATCH|DELETE)\\b", "reason": "Merging, releasing and repository changes are the human's action."},
+    {"match": "^claude\\b.*(--dangerously-skip-permissions|--allow-dangerously-skip-permissions|--permission-mode[ =]bypassPermissions)\\b", "reason": "A nested agent never runs without its permission checks."}
+  ],
+  "ask_commands": [
+    {"match": "^(npm|pnpm|yarn|bun)\\s+(add|install|i)\\s+(?!-)\\S|^(python[\\d.]*\\s+(\\S+\\s+)*-m\\s+)?(pip3?|uv\\s+pip)\\s+install\\b|^(uv|poetry|cargo)\\s+add\\b|^go\\s+get\\b|^(gem|brew)\\s+install\\b", "reason": "Adding a dependency needs the human's approval (gate 1)."},
+    {"match": "^gh\\s+pr\\s+create\\b", "reason": "Opening a pull request needs the human's approval."},
+    {"match": "^curl\\b(?!.*\\b(localhost|127\\.0\\.0\\.1)\\b).*(\\s-X\\s*(POST|PUT|PATCH|DELETE)\\b|\\s(-d|--data\\S*|-F|--form)\\s)", "reason": "An HTTP write to an outside service needs the human's approval (gate 2)."}
+  ],
+  "mcp_write_words": ["create", "update", "delete", "remove", "set", "put", "post", "publish", "send", "mutation", "mutate", "upload", "deploy", "release", "commit", "push", "write", "import", "bulk", "archive", "move", "assign", "attach", "add", "merge", "transfer", "refund", "cancel", "charge", "pay", "execute", "exec", "bash", "shell", "comment", "reply", "invite", "share", "rename", "edit", "insert", "upsert", "drop", "truncate"],
+  "mcp_allow": ["mcp__playwright*__browser_*"],
+  "state_word_cap": 800
+}

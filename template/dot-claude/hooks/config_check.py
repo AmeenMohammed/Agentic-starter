@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Checks that the workflow is actually wired: a guard that is not registered protects nothing.
+
+- settings.json parses and registers every required hook on the right event and matcher
+- permissions.deny holds every rule in policy.json `required_deny`; no settings file disables hooks
+- every hook script exists; .githooks/pre-commit and commit-msg exist and are executable
+- `.ai/` is tracked by git and `.ai/.cache/` is ignored; core.hooksPath is `.githooks`
+"""
+import json
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import wf  # noqa: E402
+
+REQUIRED = [
+    ("SessionStart", None, "session_start.sh"),
+    ("PreToolUse", "Bash", "guard_bash.py"),
+    ("PreToolUse", "Edit|Write|MultiEdit|NotebookEdit", "guard_files.py"),
+    ("PreToolUse", "mcp__.*", "guard_mcp.py"),
+    ("Stop", None, "stop_check.py"),
+]
+
+
+def load(path, errs):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return None
+    except ValueError as e:
+        errs.append(f"{os.path.basename(path)} is not valid JSON ({e}): Claude Code would run with no hooks at all")
+        return None
+
+
+def main():
+    root = wf.repo_root()
+    cdir = wf.claude_dir(root)
+    errs = []
+    try:
+        pol = wf.policy()
+    except (OSError, ValueError) as e:
+        print(f"policy.json unreadable: {e}", file=sys.stderr)
+        return 1
+    settings = load(os.path.join(cdir, "settings.json"), errs)
+    if settings is None and not errs:
+        errs.append("settings.json is missing")
+    for name in ("settings.json", "settings.local.json"):
+        data = load(os.path.join(cdir, name), errs) if name != "settings.json" else settings
+        if isinstance(data, dict) and data.get("disableAllHooks"):
+            errs.append(f"{name} sets disableAllHooks: every guard is off")
+    if isinstance(settings, dict):
+        hooks = settings.get("hooks") or {}
+        for event, matcher, script in REQUIRED:
+            groups = hooks.get(event) or []
+            ok = any((matcher is None or g.get("matcher") == matcher)
+                     and any(script in (h.get("command") or "") for h in g.get("hooks") or [])
+                     for g in groups)
+            if not ok:
+                errs.append(f"settings.json does not register {script} on {event}"
+                            + (f" with matcher `{matcher}`" if matcher else ""))
+            if not os.path.isfile(os.path.join(cdir, "hooks", script)):
+                errs.append(f"hook script {script} is missing")
+        deny = set((settings.get("permissions") or {}).get("deny") or [])
+        for rule in pol["required_deny"]:
+            if rule not in deny:
+                errs.append(f"permissions.deny is missing `{rule}`")
+    for name in ("pre-commit", "commit-msg"):
+        p = os.path.join(root, ".githooks", name)
+        if not os.path.isfile(p):
+            errs.append(f".githooks/{name} is missing")
+        elif not os.access(p, os.X_OK):
+            errs.append(f".githooks/{name} is not executable (chmod +x; git skips it silently)")
+    if wf.git(root, "rev-parse", "--git-dir").returncode == 0:
+        if wf.git(root, "check-ignore", "-q", ".ai/STATE.md").returncode == 0:
+            errs.append(".ai/ is gitignored: state, plans and ledgers must be tracked")
+        if wf.git(root, "check-ignore", "-q", ".ai/.cache/verify.json").returncode != 0:
+            errs.append(".ai/.cache/ is not gitignored: the verify stamp must stay local")
+        hp = wf.git(root, "config", "--get", "core.hooksPath").stdout.strip()
+        if hp != ".githooks":
+            errs.append(f"core.hooksPath is `{hp or 'unset'}`, not `.githooks`: run scripts/setup.sh")
+    for e in errs:
+        print(e, file=sys.stderr)
+    if not errs:
+        print("workflow config: ok")
+    return 1 if errs else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
