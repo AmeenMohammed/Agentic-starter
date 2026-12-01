@@ -67,11 +67,13 @@ def added_lines(old, new):
 def staged(root, pol):
     out = wf.git(root, "diff", "--cached", "--name-status", "-M", "-z")
     fields = [f for f in out.stdout.split("\0") if f]
-    paths, i = set(), 0
+    paths, removed, i = set(), set(), 0
     while i < len(fields):
         status = fields[i]
         n = 2 if status[0] in "RC" else 1
         paths.update(fields[i + 1:i + 1 + n])
+        if status[0] in "DR":
+            removed.add(fields[i + 1])  # a deletion, or the old side of a rename
         i += 1 + n
     errs, rows = [], []
     for line in added_lines(show(root, f"HEAD:{LEDGER}"), show(root, f":{LEDGER}")):
@@ -82,7 +84,7 @@ def staged(root, pol):
             rows.append((line.strip(), parsed))
     for p in sorted(paths):
         cls = wf.classify(p, pol)
-        if cls in ("hard", "secret"):
+        if cls in ("hard", "secret") and p not in removed:
             errs.append(f"`{p}` must never be committed ({cls} path). Unstage it: git restore --staged -- {p}")
         elif cls == "gated" and not any(covers(rp, p) for _l, r in rows for rp in r[2]):
             errs.append(f"`{p}` is workflow configuration: add a row to {LEDGER} in this commit naming `{p}` "
@@ -120,7 +122,7 @@ def ledgers(root, pol):
 
 def ticks(root):
     """Checks the staged milestone against the staged evidence: what is committed must hold up on its own."""
-    errs = []
+    errs, staged_fp = [], None
     out = wf.git(root, "diff", "--cached", "--name-only", "-z")
     for rel in [p for p in out.stdout.split("\0") if p and evidence.is_milestone(p)]:
         before = evidence.tasks(show(root, f"HEAD:{rel}"))
@@ -131,7 +133,11 @@ def ticks(root):
                 if text is None:
                     errs.append(f"{rel} {task} ticked: {ev_rel} is not staged; stage the evidence with the tick")
                     continue
-                e, _ = evidence.check(os.path.join(root, ev_rel), task, "consistent", root, text=text)
+                e, info = evidence.check(os.path.join(root, ev_rel), task, "consistent", root, text=text)
+                staged_fp = staged_fp or wf.index_fingerprint(root)
+                if info and not e and info[1] != staged_fp:
+                    e = [f"the review covered tree {info[1][:12]}, but the staged tree is {(staged_fp or '?')[:12]}: "
+                         "a change after the review needs a fix round before this commit"]
                 errs += [f"{rel} {task} ticked: {x}" for x in e]
     return errs
 

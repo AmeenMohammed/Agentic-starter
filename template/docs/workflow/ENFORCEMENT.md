@@ -6,8 +6,8 @@ holds, so nobody mistakes a written rule for an enforced one. Every row marked w
 
 | Rule | CLAUDE.md | Guard (Claude Code hook) | Git hook | verify.sh | Reviewer |
 |---|---|---|---|---|---|
-| No push, deploy (preview deploys too), publish, merge, infra change | yes | `guard_bash` deny (also through `npx`/`dlx`, `env -S`, git aliases, global options before the action) + `permissions.deny` | `pre-push` refuses when `CLAUDECODE` is set | — | — |
-| No `git add -A`/`.`, stash, `reset --hard`, `clean -f`, `--no-verify`, `HUSKY=0`, hooksPath change (abbreviated options too) | yes | `guard_bash` deny | — | hooksPath checked | — |
+| No push (`send-pack`, `http-push` too), deploy (preview deploys too; Vercel, Netlify, Fly, Wrangler, Firebase, EAS with options before the action), publish (npm, twine, uv, poetry, hatch, flit), merge, release, repo/secret/workflow change via `gh` or a writing `gh api`, infra change | yes | `guard_bash` deny (also through `npx`/`dlx`/`bunx`/`pnpx`/`bun x`/`uvx`/`pipx run`, `env -S`, git aliases, global options before the action, value-taking ones like `--attr-source` included) + `permissions.deny` | `pre-push` refuses when `CLAUDECODE` is set | — | — |
+| No `git add`/`stage` of `-A`/`.`/`:` pathspec magic/`--pathspec-from-file`, `commit -a`, stash, `reset --hard`, `clean -f`, `--no-verify`, `HUSKY=0`, hooksPath change, alias writes, `GIT_CONFIG_*` env (prefix, `env`, `export`) (abbreviated options too) | yes | `guard_bash` deny | — | hooksPath checked | — |
 | No history plumbing (`commit-tree`, `update-ref`, `fast-import`, `replace`, `filter-branch`) | yes | `guard_bash` deny | — | — | — |
 | Commit, pull, cherry-pick, revert, rebase only with the human's approval | yes | `guard_bash` ask | — | — | — |
 | Commit message: one line, Conventional (`fixup!`/`squash!` of one too), no Co-Authored-By anywhere in the file | yes | — | `commit-msg` | — | — |
@@ -18,17 +18,18 @@ holds, so nobody mistakes a written rule for an enforced one. Every row marked w
 | Ledgers are append-only | yes | `guard_files` | pre-commit `ledgers` | — | — |
 | Accepted ADRs are immutable | yes | `guard_files` | — | — | — |
 | Workflow files need approval (gate 5) | yes | `guard_bash` + `guard_files` ask | pre-commit `staged` (row added in the same commit) | — | — |
-| Dependencies, PRs, outside HTTP writes need approval (a localhost URL exempts a write only when no other URL is present) | yes | `guard_bash` ask | — | — | — |
-| No unpinned package downloads (`npx`/`npm exec` of a non-dependency, `bunx`, `dlx`) | yes | `guard_bash` ask | — | — | — |
+| Dependencies, PRs, outside HTTP writes (curl, wget `--post-*`/`--method`, httpie `POST`/`PUT`/`PATCH`/`DELETE`) need approval (a localhost URL exempts a curl write only when no other URL is present) | yes | `guard_bash` ask | — | — | — |
+| No unpinned package downloads (`npx`/`npm exec` of a non-dependency, `bunx`, `pnpx`, `bun x`, `uvx`, `pipx run`, `uv tool run`, `dlx`) | yes | `guard_bash` ask | — | — | — |
 | MCP tools that write to outside systems | yes | `guard_mcp` deny unless `mcp_allow` | — | — | — |
 | Codex runs read-only; no nested agent without permissions | yes | `guard_bash` deny | — | — | — |
 | An ask nobody can see becomes a deny | — | `wf.emit` (bypass or unattended) | — | — | — |
 | A crashing guard denies; a guard that cannot start blocks | — | `wf.fail_closed`; every guard command ends `\|\| exit 2` | — | — | — |
-| Done means verified + reviewed on the same tree | yes | `guard_files` tick check | pre-commit `ticks` | — | verdict |
+| Done means verified + reviewed on the same tree, and that tree is the one committed | yes | `guard_files` tick check | pre-commit `ticks` (reviewed tree = staged tree) | — | verdict |
+| Rules hold inside `.worktrees/<name>/` as at the root | yes | `guard_bash` + `guard_files` judge the path inside its checkout | — | — | — |
 | The committed tree is the verified tree | yes | — | pre-commit `check-stamp --staged` | writes stamp | runs verify |
 | Session ends verified or with the gap recorded | yes | `stop_check` (once per tree) | — | — | — |
 | STATE.md stays small | yes | `guard_files` word cap | — | `check-state` | — |
-| Guards are actually wired (exact command per event and matcher; no `disableAllHooks`; git hooks executable) | — | — | — | `config_check` | — |
+| Guards are actually wired (exact command per event and matcher; no `disableAllHooks`; git hooks executable; settings and git hooks not gitignored) | — | — | — | `config_check` | — |
 | NOT RUN only for unconfigured project checks; the stamp is written whole or not at all | — | — | — | marker line, atomic write | — |
 | Third-party skills pinned and clean | yes | — | — | `skills_check` | — |
 | Failing check first; tests not vacuous | yes | — | — | — | checklist + review |
@@ -49,9 +50,12 @@ These are known gaps, written down so they are not mistaken for protection:
    (`*.key`, `id_rsa*`) count only for files that exist, so text like `event.key` is not refused. A Grep over a
    directory with no glob naming a secret relies on Grep honouring `.gitignore`, which lists the env-file family.
    A curl write to a host written without `http(s)://` passes when the command also holds a localhost URL.
-4. **A push the Bash guard cannot read is caught only by `pre-push`.** A push from a script file, an interpreter
-   or an alias defined elsewhere passes the guard; `pre-push` refuses it because Claude Code sets `CLAUDECODE=1` in
-   every shell it starts. A push that also passes `--no-verify` that way skips `pre-push` too.
+   wget and httpie writes have no localhost exemption: a write to a local server asks too (over-protection). A
+   GraphQL mutation sent through `gh api graphql -F query=@file` is not seen, because the file is not read.
+4. **A push the Bash guard cannot read is caught only by `pre-push`.** A push, `send-pack` or `http-push` from a
+   script file, an interpreter or an alias defined elsewhere passes the guard; `pre-push` refuses it because
+   Claude Code sets `CLAUDECODE=1` in every shell it starts. A push that also passes `--no-verify` that way skips
+   `pre-push` too.
 5. **The ledgers and evidence trust their writer.** A builder could hand-write a review section or an approval row.
    The reviewer report is bound to a tree fingerprint, pre-commit prints the approval rows for the human, and the
    human approves each commit, but none of these proves who wrote a line.

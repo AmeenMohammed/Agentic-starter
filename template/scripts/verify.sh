@@ -38,7 +38,7 @@ step "state" py "$hooks/wf.py" check-state
 step "workflow tests" py tests/workflow/run.py
 step "project checks" bash scripts/project-checks.sh
 
-if [ -n "$not_run" ] && [ "${#failed[@]}" -eq 0 ] && ! git rev-parse -q --verify HEAD >/dev/null; then
+if [ -n "$not_run" ] && [ "${#failed[@]}" -eq 0 ] && [ -z "$(git rev-list -n 1 --all 2>/dev/null)" ]; then
   echo "note: project checks are not configured yet; allowed once, for the first commit only"
   not_run=""
 fi

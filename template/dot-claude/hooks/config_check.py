@@ -77,6 +77,9 @@ def main():
     if wf.git(root, "rev-parse", "--git-dir").returncode == 0:
         if wf.git(root, "check-ignore", "-q", "--no-index", ".ai/STATE.md").returncode == 0:
             errs.append(".ai/ is gitignored: state, plans and ledgers must be tracked")
+        for rel in (os.path.relpath(os.path.join(cdir, "settings.json"), root), ".githooks/pre-commit"):
+            if wf.git(root, "check-ignore", "-q", "--no-index", rel).returncode == 0:
+                errs.append(f"{rel} is gitignored: the guards and git hooks must be committed, or a clone runs without them")
         if wf.git(root, "check-ignore", "-q", ".ai/.cache/verify.json").returncode != 0:
             errs.append(".ai/.cache/ is not gitignored: the verify stamp must stay local")
         hp = wf.git(root, "config", "--get", "core.hooksPath").stdout.strip()

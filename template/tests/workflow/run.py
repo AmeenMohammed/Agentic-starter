@@ -138,6 +138,25 @@ BASH = {
         "netlify deploy --dir dist", "terraform -chdir=infra apply", "tofu -chdir=x destroy",
         "kubectl -n prod apply -f x.yaml", "kubectl --context prod delete pod x", "helm -n x upgrade a b",
         "pulumi --cwd infra up",
+        # push transports, value-taking global options, staging everything by another name, git config by env
+        "git send-pack origin main", "git http-push https://example.com/r.git main", "git --attr-source HEAD add -A",
+        "git --super-prefix x/ push", "git stage -A", "git stage .", "git add ':(top)'", "git add ':/*'",
+        "git add ':!nothing'", "git add --pathspec-from-file=list.txt", "git config alias.aa 'add -A'",
+        "git commit -am 'feat: x'", "git commit --all -m 'feat: x'",
+        "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null && git commit -m 'feat: x'",
+        "GIT_CONFIG_GLOBAL=/tmp/g git commit -m x", "env GIT_CONFIG_PARAMETERS=x git commit -m x",
+        # GitHub writes, deploy and publish spellings, runners that fetch
+        "gh api --method=PUT repos/o/r/pulls/1/merge", "gh api -XPUT repos/o/r/pulls/1/merge",
+        "gh api repos/o/r/issues -f title=x", "gh api graphql -f query='mutation { x }'", "gh workflow run deploy.yml",
+        "gh release upload v1 a.zip", "gh secret set X", "gh pr -R o/r merge 1", "wrangler pages deploy dist",
+        "wrangler versions deploy", "wrangler --env production deploy", "netlify --filter web deploy",
+        "firebase --project p deploy", "fly -a app deploy", "python3 -m twine upload dist/x", "uv publish",
+        "poetry publish", "bun x vercel", "pnpx vercel deploy",
+        # protected paths inside a worktree checkout
+        "echo x > .worktrees/x/.ai/STATE.md", "rm -rf .worktrees/x/.git", "echo {} > .worktrees/x/.ai/.cache/verify.json",
+        # interpreter code that names evidence and another .ai/ file
+        "python3 - <<'E'\np='.ai/evidence/../STATE.md'\nopen(p,'w').write('x')\nE",
+        "python3 -c \"open('.ai/evidence/M1.md','a'); open('.ai/STATE.md','w')\"",
     ],
     "ask": [
         "echo x > CLAUDE.md", "sed -i '' 's/a/b/' scripts/verify.sh", "npm install left-pad", "pip install requests",
@@ -152,6 +171,10 @@ BASH = {
         "git commit -m 'fix: stop logging config/.env'", "git cherry-pick abc123", "git pull",
         "npm exec --yes cowsay hi", "npm x cowsay", "curl -X POST -d localhost https://api.example.com/items",
         "curl -d x http://localhost:3000/a https://api.example.com/b", "curl -d x http://localhost.example.com/a",
+        "bun x cowsay hi", "pnpx cowsay hi", "uvx ruff check", "pipx run black .", "gh pr new",
+        "git checkout-index -f -a", "git switch -f main", "git switch --discard-changes main",
+        "wget --post-data=x https://api.example.com", "http POST https://api.example.com/x a=b",
+        "echo x > .worktrees/x/CLAUDE.md",
     ],
     "allow": [
         "python3 -c 'print(open(\"CLAUDE.md\").read() > \"\")'", "python3 - <<< 'print(1)'", "git status",
@@ -174,6 +197,10 @@ BASH = {
         "sed -n -e'1,5p' src/a.js", "sed -ne'w /tmp/out' src/a.js", "vercel dev", "vercel env pull", "vercel --version",
         "vercel logs x", "netlify dev", "netlify status", "terraform -chdir=infra plan", "kubectl -n prod get pods",
         "helm -n x list", "npm exec localtool", "curl -s http://127.0.0.1:8080/x -d y", "curl -X POST localhost:3000/x",
+        "python3 - <<'E'\np='.ai/evidence/M1.md'\nopen(p,'a').write('P1: ok')\nE", "gh api repos/o/r/pulls",
+        "gh api graphql -f query='{ viewer { login } }'", "gh api -X GET search/issues -f q=x", "gh pr view 1",
+        "gh run list", "npm install --prefix web", "pip install -r requirements.txt", "git switch main",
+        "git stage src/a.js", "git config --get alias.aa", "uv run publish.py", "echo x > .worktrees/x/src/a.js",
     ],
 }
 
@@ -296,6 +323,18 @@ def test_files(fx):
                                                                         "new_source": "x"}), "deny")
     check("files milestone edit that cannot be applied", edit(fx, ".ai/milestones/M1.md", "no such line", "- [x] T1"), "deny")
 
+    # A checkout under .worktrees/ keeps the same rules, judged against its own .ai/.
+    wt = ".worktrees/x/"
+    write(fx, wt + ".ai/MISTAKES.md", "# Mistakes\n\n- 2026-01-01 first entry\n")
+    write(fx, wt + ".ai/milestones/M1.md", "# M1\n\n- [ ] T1 — first task\n")
+    write(fx, wt + ".ai/evidence/M1.md", fix)
+    check("worktree .ai/.cache", write_ev(fx, wt + ".ai/.cache/verify.json", "{}"), "deny")
+    check("worktree ledger rewrite", edit(fx, wt + ".ai/MISTAKES.md", "first entry", "changed entry"), "deny")
+    check("worktree tick without its own stamp", edit(fx, wt + ".ai/milestones/M1.md", "- [ ] T1", "- [x] T1"), "deny")
+    check("worktree CLAUDE.md asks", write_ev(fx, wt + "CLAUDE.md", "x"), "ask")
+    check("worktree source file", write_ev(fx, wt + "src/a.js", "x"), "allow")
+    shutil.rmtree(os.path.join(fx, ".worktrees"))
+
 
 def test_mcp(fx):
     for name, want in (("mcp__shop__graphql_mutation", "deny"), ("mcp__shop__graphql_query", "allow"),
@@ -402,6 +441,12 @@ def test_commits(fx):
     check("ticks read the staged evidence, not the working copy", run(ticks, fx).returncode, 1)
     run(["git", "add", ".ai/evidence/M1.md"], fx)
     check("ticks pass with staged evidence", run(ticks, fx).returncode, 0)
+    write(fx, "src/a.js", "export const a = 5;\n")
+    run(["git", "add", "src/a.js"], fx)
+    r = run(ticks, fx)
+    check("a tick commits only the reviewed tree", (r.returncode, "staged tree" in r.stderr), (1, True))
+    run(["git", "restore", "--staged", "src/a.js"], fx)
+    run(["git", "checkout", "-q", "--", "src/a.js"], fx)
     write(fx, ".ai/milestones/Mé.md", "# Mé\n\n- [x] T1 — task\n")
     run(["git", "add", ".ai/milestones/Mé.md"], fx)
     r = run(ticks, fx)
@@ -412,8 +457,18 @@ def test_commits(fx):
     run(["git", "add", "-f", ".env"], fx)
     stamp(fx, fingerprint(fx, staged=True))
     r = git_commit(fx, "chore: env")
+    check("a staged secret fails the commit", r.returncode, 1)
+    r = run(["python3", "-I", os.path.join(hooks, "approvals.py"), "staged"], fx)
     check("a staged secret fails", (r.returncode, "`.env` must never be committed" in r.stderr), (1, True))
     run(["git", "rm", "-q", "--cached", ".env"], fx)
+    write(fx, "server.pem", "key\n")
+    run(["git", "add", "-f", "server.pem"], fx)
+    run(["git", "commit", "-q", "--no-verify", "-m", "chore: leaked key"], fx)
+    run(["git", "rm", "-q", "--cached", "server.pem"], fx)
+    r = run(["python3", "-I", os.path.join(hooks, "approvals.py"), "staged"], fx)
+    check("removing a committed secret can be committed", (r.returncode, r.stderr.strip()), (0, ""))
+    run(["git", "commit", "-q", "--no-verify", "-m", "chore: drop leaked key"], fx)
+    os.remove(os.path.join(fx, "server.pem"))
 
     write(fx, "dist/x.js", "built\n")
     run(["git", "add", "dist/x.js"], fx)
@@ -437,7 +492,12 @@ def test_commits(fx):
             ("fixup with a body", "fixup! feat: x\n\nsecond line\n", 1),
             ("editor comments", "feat: x\n# Please enter the commit message\n#\tmodified:   a\n", 0),
             ("trailer below a scissors line kept by -m", "feat: x\n# ------------------------ >8 ------------------------\n"
-                                                         "Co-Authored-By: someone\n", 1)):
+                                                         "Co-Authored-By: someone\n", 1),
+            ("'generated with' in an ordinary subject", "chore: add types generated with openapi-typescript\n", 0),
+            ("generated-with trailer", "feat: x\n\nGenerated with [Claude Code](https://claude.com/claude-code)\n", 1),
+            ("subject that only starts with Merge", "Merge whatever I like\n\nsecond line\n", 1),
+            ("git's remote-tracking merge", "Merge remote-tracking branch 'origin/main'\n", 0),
+            ("git's pull-request merge", "Merge pull request #1 from o/x\n\nfeat: x\n", 0)):
         check(f"commit-msg: {label}", msg(text), want)
 
     env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
@@ -484,6 +544,9 @@ def test_config(fx):
     check("config catches an unignored .ai/.cache", ".ai/.cache/ is not gitignored" in run(["python3", "-I", script], fx).stderr, True)
     write(fx, ".gitignore", ignore + ".ai/\n")
     check("config catches a gitignored .ai/", ".ai/ is gitignored" in run(["python3", "-I", script], fx).stderr, True)
+    for line, want in ((CNAME + "/\n", f"{CNAME}/settings.json is gitignored"), (".githooks/\n", ".githooks/pre-commit is gitignored")):
+        write(fx, ".gitignore", ignore + line)
+        check(f"config catches: {want}", want in run(["python3", "-I", script], fx).stderr, True)
     write(fx, ".gitignore", ignore)
     for rel, want in ((os.path.join(CNAME, "settings.json"), "settings.json is missing"),
                       (os.path.join(CNAME, "hooks", "guard_mcp.py"), "hook script guard_mcp.py is missing"),

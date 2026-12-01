@@ -56,7 +56,7 @@ Details: [template/docs/workflow/LOOP.md](template/docs/workflow/LOOP.md).
 | `dot-claude/skills/` | Own: `create-skill` (incl. pinning third-party skills), `guard-change`, `ui-state-coverage`. Pinned third-party: see below |
 | `.githooks/` | `pre-commit` (staged tree = verified tree, ledgers, ticks, approval rows), `commit-msg`, `pre-push` (refuses a push from an agent's shell) |
 | `scripts/` | `verify.sh`, `project-checks.sh` (yours to fill), `setup.sh` |
-| `tests/workflow/run.py` | 320 cases for every guard and check, run in a throwaway repository |
+| `tests/workflow/run.py` | 444 cases for every guard and check, run in a throwaway repository |
 | `.ai/` | STATE, BRIEF, APPROVALS, MISTAKES, HISTORY, CHECKLIST, PREVENTIONS, and templates for ADRs, milestones, evidence, findings |
 | `docs/workflow/` | LOOP (why), FORMATS (exact line formats), ENFORCEMENT (rule → layer, stated limits), ADAPTING |
 

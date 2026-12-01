@@ -9,6 +9,7 @@ Decisions: deny > ask > allow. An ask becomes a deny when nobody would see the p
 import fnmatch
 import glob
 import os
+import posixpath
 import re
 import sys
 
@@ -101,6 +102,9 @@ def reach(rel):
     if rel is None:
         return None
     classes = [path_class(rel)]
+    if rel.lower().rstrip("/") == ".worktrees":
+        rel = ""
+    rel = wf.checkout_rel(rel)
     prefix = "" if rel == "" else rel.lower().rstrip("/") + "/"
     for p, cls in protected_patterns():
         q = p.lower()
@@ -228,8 +232,12 @@ def code_check(code, lang, cwd, label):
             cls, _ = target_class(lit, cwd)
             classes.append((cls, lit))
     for name, cls in NAMES.items():
-        if re.search(r"(?<![\w.-])" + re.escape(name) + r"(?![\w-])(?!\.\w)", code):
-            classes.append((cls, name))
+        for m in re.finditer(r"(?<![\w.-])" + re.escape(name) + r"(?![\w-])(?!\.\w)", code):
+            # `.ai/evidence/M1.md` names a file that takes shell writes, not the protected `.ai/` around it.
+            token = posixpath.normpath(code[m.start():m.end() + len(re.match(r"[\w./-]*", code[m.end():]).group(0))])
+            if not wf.match(token, POL["bash_edit_ok"]) or wf.match(token, POL["hard"]):
+                classes.append((cls, name))
+                break
     secret_words(re.findall(r"[\w./~-]+", code), cwd)
     hit = max(classes, key=lambda c: RANK[c[0]], default=(None, ""))
     if hit[0] is None:
@@ -429,6 +437,15 @@ def lex(s):
 
 # --- commands -----------------------------------------------------------------------------------------------------
 
+def env_assign(a):
+    """An environment assignment that switches off the git hooks: HUSKY=0, a hooksPath, or git config passed through
+    the environment (`GIT_CONFIG_COUNT`/`KEY_n`/`VALUE_n`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_GLOBAL`)."""
+    name, _, val = a.partition("=")
+    if (name.upper() == "HUSKY" and val.strip() == "0" or "hookspath" in a.lower()
+            or re.match(r"GIT_CONFIG(_|$)", name.upper())):
+        add("deny", f"`{a}` switches off or reroutes the git hooks that check every commit.")
+
+
 def strip_prefix(argv):
     """Drop env assignments, wrappers and shell keywords in front of the real command."""
     i = 0
@@ -436,9 +453,7 @@ def strip_prefix(argv):
         a = argv[i]
         base = os.path.basename(a)
         if re.match(r"^[A-Za-z_]\w*=", a):
-            name, val = a.split("=", 1)
-            if name.upper() == "HUSKY" and val.strip() == "0" or "hookspath" in a.lower():
-                add("deny", f"`{a}` switches off the git hooks that check every commit.")
+            env_assign(a)
             i += 1
         elif a in KEYWORDS:
             i += 1
@@ -458,9 +473,8 @@ def strip_prefix(argv):
                     continue
                 if a in ("-u", "--unset", "-C", "--chdir"):
                     i += 1
-                elif re.match(r"^[A-Za-z_]\w*=", argv[i]) and (
-                        argv[i].upper().startswith("HUSKY=0") or "hookspath" in argv[i].lower()):
-                    add("deny", f"`{argv[i]}` switches off the git hooks that check every commit.")
+                elif re.match(r"^[A-Za-z_]\w*=", argv[i]):
+                    env_assign(argv[i])
                 i += 1
         elif base in ("time", "nice", "ionice", "timeout", "stdbuf", "xargs", "arch") or base in WRAPPERS_SIMPLE:
             i += 1
@@ -524,6 +538,7 @@ def git_c(value):
         add("deny", "No git aliases from the command line: an alias can run any git command (`-c alias.p=push`).")
 
 
+COMMIT_ALL = "`git commit -a` stages every tracked change: stage explicit paths with `git add`, then commit."
 CONFIG_VALUE_OPTS = ("-f", "--file", "--blob", "--type", "--default", "--comment", "--value")
 
 
@@ -542,9 +557,9 @@ def git_config(args, joined):
     if sections and vals and vals[0].lower().split(".")[0] == "core":
         add("deny", "Removing or renaming the `core` config section drops core.hooksPath, the hooks that check "
                     "every commit.")
-    if vals and vals[0].lower().startswith("alias.") and len(vals) > 1 and (
-            vals[1].startswith("!") or re.search(r"\bpush\b", vals[1])):
-        add("deny", "No git alias that pushes or runs a shell command: it would hide the action from this guard.")
+    if vals and vals[0].lower().startswith("alias.") and (len(vals) > 1 or verb == "set" or any(
+            a in ("--add", "--replace-all") for a in args)):
+        add("deny", "No new git aliases: an alias hides the command it runs from this guard. Use the full command.")
 
 
 def git_cmd(argv, cwd):
@@ -560,13 +575,16 @@ def git_cmd(argv, cwd):
         elif a == "-C" and i + 1 < len(argv):
             cwd = os.path.join(cwd, expand(argv[i + 1], cwd))
             i += 2
-        elif a in ("--git-dir", "--work-tree", "--namespace", "--exec-path") and i + 1 < len(argv):
+        elif a in ("--git-dir", "--work-tree", "--namespace", "--exec-path", "--attr-source", "--super-prefix") \
+                and i + 1 < len(argv):
             i += 2
         else:
             i += 1
     if i >= len(argv):
         return
     sub, args = argv[i], argv[i + 1:]
+    if sub == "stage":
+        sub = "add"
     joined = " ".join(args)
     for k, a in enumerate(args):
         if a.startswith(("--output=", "--output-directory=")):
@@ -574,7 +592,7 @@ def git_cmd(argv, cwd):
         elif (a in ("--output", "--output-directory") or (a == "-o" and sub in ("format-patch", "archive"))) \
                 and k + 1 < len(args):
             apply_write(args[k + 1], cwd, recursive=True, what="git output")
-    if sub == "push":
+    if sub in ("push", "send-pack", "http-push"):
         add("deny", "Pushing is the human's action. Tell them the exact `git push` command.")
     elif sub == "reset" and any(longopt(a, o, 4) for a in args for o in ("--hard", "--merge", "--keep")):
         add("deny", "`git reset --hard` throws away work. Ask the human.")
@@ -585,7 +603,8 @@ def git_cmd(argv, cwd):
     elif sub == "add":
         if any(a in ("-A", ".", "-u", ":/", "*", "./") or re.match(r"^-[a-zA-Z]*[Au]", a)
                or longopt(a, "--all", 3) or longopt(a, "--update", 3) or longopt(a, "--no-ignore-removal", 12)
-               for a in args) or any(wf.rel_path(expand(a, cwd), ROOT, cwd) == "" for a in nonopts(args)):
+               or longopt(a, "--pathspec-from-file", 11) for a in args) or any(
+                a.startswith(":") or wf.rel_path(expand(a, cwd), ROOT, cwd) == "" for a in nonopts(args)):
             add("deny", "Stage explicit paths (`git add path/a path/b`), never everything: a stray file must not "
                         "ride along.")
         elif any(a == "-f" or longopt(a, "--force", 3) for a in args):
@@ -596,10 +615,14 @@ def git_cmd(argv, cwd):
             a = args[j]
             if longopt(a, "--no-verify", 9):
                 add("deny", "Never skip the commit hooks.")
+            elif a == "--all":
+                add("deny", COMMIT_ALL)
             elif re.match(r"^-[a-zA-Z]+$", a):
                 for ch in a[1:]:
                     if ch == "n":
                         add("deny", "Never skip the commit hooks (`-n` is `--no-verify`).")
+                    if ch == "a":
+                        add("deny", COMMIT_ALL)
                     if ch in "mFCct":
                         if ch == a[-1]:
                             j += 1
@@ -619,6 +642,9 @@ def git_cmd(argv, cwd):
                 add("deny", f"Restoring over {class_reason(cls, label)}")
         if sub == "restore" or "--" in args or "." in args or {"-f", "--force", "-p", "--patch"} & set(args):
             add("ask", f"`git {sub}` over files discards uncommitted work.")
+    elif (sub == "switch" and ({"-f", "--force"} & set(args) or any(longopt(a, "--discard-changes", 4) for a in args))
+          or sub == "checkout-index" and any(a == "--force" or re.match(r"^-[a-zA-Z]*f", a) for a in args)):
+        add("ask", f"`git {sub}` with force discards uncommitted work.")
     elif sub == "branch" and ({"-D"} & set(args) or ("--delete" in args and {"-f", "--force"} & set(args))):
         add("ask", "Force-deleting a branch can lose commits.")
     elif sub in ("rm", "mv"):
@@ -681,9 +707,8 @@ def package_runner(name, args):
     shown = name
     if name == "npm" and args[:1] in (["exec"], ["x"]):
         shown, name, args = f"npm {args[0]}", "npx", args[1:]
-    if name in ("pnpm", "yarn") and args[:1] == ["dlx"]:
-        fetched = True
-    elif name == "bunx":
+    if name in ("pnpm", "yarn") and args[:1] == ["dlx"] or fetch_runner(name, args):
+        shown = " ".join([name] + args[:1]) if name in ("bun", "pipx", "uv") else shown
         fetched = True
     elif name == "npx":
         pkgs, binary, i = [], None, 0
@@ -712,11 +737,20 @@ def package_runner(name, args):
                    "is newest (gate 1). Add it as a pinned dependency, or get the human's approval for this run.")
 
 
+def fetch_runner(name, args):
+    """Runners that always fetch the package they run: `bunx`/`bun x`, `pnpx`, `uvx`/`uv tool run`, `pipx run`."""
+    return (name in ("bunx", "pnpx", "uvx") or name == "bun" and args[:1] == ["x"]
+            or name == "pipx" and args[:1] == ["run"] or name == "uv" and args[:2] == ["tool", "run"])
+
+
 def runner_inner(name, args):
     """The command a package runner runs (`npx --yes vercel deploy` runs `vercel deploy`), so it is checked too."""
-    if name in ("pnpm", "yarn") and args[:1] in (["dlx"], ["exec"]) or name == "npm" and args[:1] in (["exec"], ["x"]):
+    if name in ("pnpm", "yarn") and args[:1] in (["dlx"], ["exec"]) or name == "npm" and args[:1] in (["exec"], ["x"]) \
+            or name in ("bun", "pipx") and fetch_runner(name, args):
         args = args[1:]
-    elif name not in ("npx", "bunx"):
+    elif name == "uv" and fetch_runner(name, args):
+        args = args[2:]
+    elif name not in ("npx", "bunx", "pnpx", "uvx"):
         return []
     i = 0
     while i < len(args) and args[i].startswith("-"):
@@ -853,6 +887,10 @@ def command(argv, cwd, stdin_bodies, piped_in, depth):
 
     if not (name == "git" and args[:1] == ["check-ignore"]):
         secret_words(args, cwd)
+    if name in ("export", "declare", "typeset", "readonly", "local"):
+        for a in args:
+            if re.match(r"^[A-Za-z_]\w*=", a):
+                env_assign(a)
 
     if name == "git":
         git_cmd(argv, cwd)

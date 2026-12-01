@@ -45,10 +45,19 @@ def rel_path(path, root, cwd=None):
     return None
 
 
+WORKTREE_RE = re.compile(r"\.worktrees/[^/]+(?:/|$)", re.I)
+
+
+def checkout_rel(rel):
+    """A path inside `.worktrees/<name>/` relative to that checkout: the same rules hold there as at the root."""
+    m = WORKTREE_RE.match(rel or "")
+    return rel[m.end():] if m else rel
+
+
 def match(rel, patterns):
     """The first pattern covering rel. `dir/` covers everything under it, a pattern with a wildcard matches the
     file name, anything else is an exact path. Case-insensitive, as on the default macOS file system."""
-    r = rel.lower()
+    r = checkout_rel(rel).lower()
     for p in patterns:
         q = p.lower()
         if q.endswith("/"):

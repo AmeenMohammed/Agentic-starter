@@ -7,13 +7,13 @@ raw = open(sys.argv[1], encoding="utf-8").read()
 # The whole file is checked, below a scissors line too: with -m or --cleanup=verbatim git keeps that text.
 errs = []
 # Checked on every line, '#' lines included: with -m, git keeps a line that starts with '#'.
-if re.search(r"co-authored-by|generated with", raw, re.I):
+if re.search(r"co-authored-by\s*:|generated with \[|generated with claude", raw, re.I):
     errs.append("no Co-Authored-By or generated-with trailers")
 lines = [l.rstrip() for l in raw.splitlines() if not l.startswith("#")]
 while lines and not lines[-1]:
     lines.pop()
 first = lines[0] if lines else ""
-if not re.match(r"(Merge |Revert \")", first):
+if not re.match(r"Merge (branch|branches|remote-tracking branch|pull request|tag|commit) |Revert \"", first):
     first = re.sub(r"^((fixup|squash)! )+", "", first)
     if len([l for l in lines if l]) != 1 or len(lines) != 1:
         errs.append("the message is exactly one line")

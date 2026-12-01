@@ -68,6 +68,10 @@ def main():
                                "by an agent.")
     if rel is None:
         sys.exit(0)
+    inner = wf.checkout_rel(rel)
+    if inner != rel:
+        # Judged inside its own checkout: ticks need that checkout's evidence, stamp and tree.
+        root, rel = os.path.join(root, rel[:len(rel) - len(inner)].rstrip("/")), inner
     cls = wf.classify(rel, pol)
     if cls == "hard":
         wf.emit(event, "deny", f"`{rel}` is written only by scripts/verify.sh or git itself, never by an agent.")

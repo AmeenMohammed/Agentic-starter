@@ -12,7 +12,9 @@ Goal: a brief the human recognises as theirs, where every line is something they
 3. Turn their answers into short, testable lines. An outcome is observable ("an editor publishes a post in under a
    minute"), not a feeling ("easy to use").
 4. Show the draft and apply their corrections. Then write `.ai/BRIEF.md` and set `.ai/STATE.md ## Now` to
-   "Brief done; next /plan-milestone".
+   "Brief done; next /milestone <first outcome>".
 5. Open questions the human could not answer go under "Risks and open questions", each with what would settle it.
+6. Stage `.ai/BRIEF.md` and `.ai/STATE.md` by path and ask the human to approve the commit `docs: add brief`, so
+   the first milestone starts from a committed brief.
 
 Arguments: $ARGUMENTS
