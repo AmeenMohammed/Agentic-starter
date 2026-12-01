@@ -51,7 +51,7 @@ Details: [template/docs/workflow/LOOP.md](template/docs/workflow/LOOP.md).
 | `dot-claude/hooks/stop_check.py` | Before a session ends: verify the tree or record why not (once per tree) |
 | `dot-claude/hooks/session_start.sh` | Prints STATE, the stamp status and config warnings at session start |
 | `dot-claude/hooks/{wf,evidence,approvals,config_check,skills_check}.py` | Shared library and the checks behind verify and pre-commit |
-| `dot-claude/agents/` | `reviewer` (verdict), `defect-hunter` (plan-blind, no verdict), `researcher` (cited facts) |
+| `dot-claude/agents/` | `reviewer` (verdict), `defect-hunter` (plan-blind, no verdict), `researcher` (cited facts), `builder-check` (questions a plan leaves open) |
 | `dot-claude/commands/` | `/brief` `/milestone` `/adr` `/plan-milestone` `/build-task` `/verify` `/review` `/second-opinion` `/recheck` `/retro` |
 | `dot-claude/skills/` | Own: `create-skill` (incl. pinning third-party skills), `guard-change`, `ui-state-coverage`. Pinned third-party: see below |
 | `.githooks/` | `pre-commit` (staged tree = verified tree, ledgers, ticks, approval rows), `commit-msg`, `pre-push` (refuses a push from an agent's shell) |
@@ -69,6 +69,7 @@ Each one is copied from upstream at a fixed commit with its license, and every f
 | `caveman` | juliusbrussee/caveman (main @ `41d4d9a`) | Apache-2.0 (+ MIT notice) | Compressed chat replies | Text only |
 | `verification-before-completion` | obra/superpowers (`22f0b46`) | MIT | Evidence before any "done" claim | Text only |
 | `using-git-worktrees` | obra/superpowers (`22f0b46`) | MIT | Isolated parallel work | `.worktrees/` is pre-ignored |
+| `systematic-debugging` | obra/superpowers (`22f0b46`) | MIT | Root cause before any fix | Text only. `find-polluter.sh` left out: it reports "clean" when no test ran |
 | `impeccable` | pbakaus/impeccable (`skill-v3.0.7`) | Apache-2.0 | Design, critique, polish | 4.2+ downloads a native engine binary and registers hooks, so 3.0.7 is pinned. Its `npx impeccable` live mode asks first |
 | `emil-design-eng` | emilkowalski/skill (`cdc447a`) | MIT | Interaction and motion craft | Text only |
 | `taste-skill` | Leonxlnx/taste-skill (`v2.0.0`) | MIT | Visual direction for new pages | Newer versions ship 36 MB of images and a Stop hook. Uses the network for open image search and starts local Chrome |

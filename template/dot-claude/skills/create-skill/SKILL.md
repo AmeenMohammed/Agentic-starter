@@ -15,6 +15,8 @@ than the agent would without it. Skills live in `.claude/skills/<name>/SKILL.md`
 ## How
 1. **Admission test.** Write down two real past requests the skill would have handled, and what went wrong without
    it. If you cannot, do not write the skill: add a CHECKLIST line instead.
+   **Baseline**, before any skill file exists: give one of those requests to a fresh subagent and record what went
+   wrong; it goes in `evals/cases.md` in step 3. When fixing a skill, the request it failed on is the baseline.
 2. **Shape.** `SKILL.md` starts with frontmatter (`name` equals the folder, and a `description` saying *when* to
    use it, with the words a request would contain). Then four sections:
    - `## When`: the triggers;
@@ -25,6 +27,8 @@ than the agent would without it. Skills live in `.claude/skills/<name>/SKILL.md`
 3. **Evals.** Add `evals/cases.md` with at least three requests that should trigger the skill, two that should
    not, and for one triggering case the expected output. Read them back against the description: would the
    right ones fire?
+   **After.** Run the step 1 baseline request again with the skill in place and record the difference beside the
+   baseline. No difference: the skill is not earning its place; remove it.
 4. **Check.** `bash scripts/verify.sh` runs `skills_check.py`, which enforces the frontmatter and sections.
 5. **Approval.** It is gate 5: ask the human, add the `.ai/APPROVALS.md` row naming
    `.claude/skills/<name>/` in the same commit.

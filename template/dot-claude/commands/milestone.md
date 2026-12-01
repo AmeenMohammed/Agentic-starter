@@ -59,7 +59,7 @@ For every unticked task T<k>, first to last:
 ## Stop and ask, never decide alone
 A CLAUDE.md gate without a recorded approval · the budget would break or an unrelated area would change · three
 fix rounds without approval · three failed verify attempts on one cause · a criterion no check can prove ·
-requirements that conflict. Park the item in STATE `## Waiting` with the exact action the human must take. If a
+requirements that conflict · a review finding that does not reproduce or contradicts the criteria. Park the item in STATE `## Waiting` with the exact action the human must take. If a
 later task does not depend on it and the parked task left no uncommitted change outside `.ai/`, continue with that
 task; otherwise stop (its review and commit would carry the parked task's code).
 

@@ -13,6 +13,17 @@ Approved by the human: YYYY-MM-DD "<their words>"
 |---|---|---|
 | 1 | | P1: |
 
+Uses: <!-- what this task needs from earlier tasks: exact names, signatures, files. "nothing" for the first. -->
+Provides: <!-- what later tasks rely on: exact names, signatures, files. -->
+
+## Review Focus
+<!-- Up to five inputs or conditions most likely to hurt a user that no criterion tests, most likely first:
+     the input, what a reasonable person expects, and the task whose tests now cover it. "none found" means you
+     checked. -->
+| # | Input or condition | Expected behaviour | Covered by |
+|---|---|---|---|
+| R1 | | | T1 |
+
 ## Gates touched
 <!-- Gate numbers from CLAUDE.md and the approval each needs, or "none". -->
 

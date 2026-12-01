@@ -20,6 +20,10 @@ builder's framing. You never give a verdict.
    unicode, path traversal, time zones, retries, partial failure.
 3. Follow data across boundaries: user input to storage, storage to output, one service to another.
 4. Check that tests fail when the behaviour is removed; a test that passes on an empty implementation is a defect.
+   Run the mutation check: for each realistic break (a wrong constant or branch, a dropped side effect, an empty
+   return), name the test that would fail. A break no test catches is a candidate: its failing input is the
+   one-line change (`path:line`, from → to) and the test command that still passes. Do not apply it; mark it not
+   reproduced. Also flag expected values computed by the code under test.
 
 ## Output
 ```

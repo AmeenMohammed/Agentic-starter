@@ -70,8 +70,14 @@ exact action the human must take, then continue with work that does not depend o
 
 ## Skills
 Skills load when the work matches; this file still wins over them.
-- **Loop:** `verification-before-completion` before claiming anything works; `ui-state-coverage` before reviewing a
-  UI task; `using-git-worktrees` for parallel work (worktrees go in the ignored `.worktrees/`).
+- **Loop:** `verification-before-completion` before claiming anything works; `systematic-debugging` for an
+  unexpected failure or a bug, before changing code (not for the failing check a task writes on purpose);
+  `ui-state-coverage` before reviewing a UI task; `using-git-worktrees` for parallel work (worktrees go in the
+  ignored `.worktrees/`).
+- `systematic-debugging` notes: a `superpowers:<name>` pointer means the bundled skill of that name, and
+  `superpowers:test-driven-development` means /build-task's failing check first. Its `find-polluter.sh` is left
+  out because it reports "clean" when no test ran: bisect test files by hand. Its code samples are sketches: the
+  temp-directory check compares string prefixes (`/tmp-x` passes as inside `/tmp`), so check path containment.
 - **Design:** `impeccable` (design, critique, polish), `emil-design-eng` (interaction and motion craft),
   `taste-skill` (a visual direction for new pages), `ui-ux-pro-max` (style, palette and font search).
 - **Talk:** `caveman` compresses chat replies only. Evidence, findings, verdicts, APPROVALS rows, commit messages

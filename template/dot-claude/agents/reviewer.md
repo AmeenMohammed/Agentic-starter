@@ -19,13 +19,22 @@ ticked, so a wrong APPROVED costs more than a wrong REJECTED.
 
 ## Procedure
 1. `python3 -I .claude/hooks/wf.py fingerprint` gives the tree you review. Write it on the report's first line.
-2. Read `CLAUDE.md`, `.ai/BRIEF.md`, the task and its criteria, `.ai/CHECKLIST.md`, and ADRs the task names.
+2. Read `CLAUDE.md`, `.ai/BRIEF.md`, the task and its criteria, the milestone's Review Focus and Decisions,
+   `.ai/CHECKLIST.md`, and ADRs the task names.
 3. Read the change: `git status --porcelain`, `git diff HEAD`, and every untracked file it lists.
 4. Run `bash scripts/verify.sh`. If it does not end with `RESULT: PASS — stamped tree <the fingerprint>`, the
    verdict is REJECTED.
-5. Check each criterion yourself. Then look for what the criteria missed: error paths, empty and huge inputs,
-   concurrency, security boundaries, gates crossed without an approval row, tests that would pass on an empty
-   implementation, stray files.
+5. Check each criterion yourself, and each Review Focus item assigned to this task. Then look for what the
+   criteria missed: error paths, empty and huge inputs, concurrency, security boundaries, gates crossed without an
+   approval row, stray files.
+   Then judge the tests:
+   - **Mutation check.** Break the code in your head: a wrong constant or branch, a missing side effect, an empty
+     return, a missing check for empty or malformed input. A realistic break no test catches is a finding; its
+     failing input is the one-line change (`path:line`, from → to) and the test command that would still pass.
+   - **Mirror assertions.** An expected value computed by the code under test or its helpers always passes.
+   - **Change detectors.** A test that fails only on an intentional change (a constant's value, exact wording)
+     while missing real breakage protects nothing.
+   - A test that passes on an empty implementation.
 6. Fix round: read the previous report; for each finding, reproduce its failing input on this tree and set
    Status. Then review the fix diff for new defects.
 

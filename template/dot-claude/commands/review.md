@@ -14,8 +14,15 @@ Task: $ARGUMENTS in the active milestone.
    run the `defect-hunter` agent (plan-blind) and/or `/second-opinion`. Put their candidates in
    `.ai/findings/M<n>-T<k>.md` and reproduce each one yourself before treating it as real.
 5. **Verdict.**
-   - REJECTED: fix the open findings (failing input first), run /verify, and go back to step 2 as fix round r+1.
-     After three rounds, stop and ask the human.
+   - REJECTED: before fixing anything, check every open finding:
+     - Run its failing input. If it does not reproduce, or the "wrong result" is what the criteria or a recorded
+       decision require, do not fix it and do not drop it: ask the human, with the input you ran and what you saw.
+       Their answer goes in the milestone's Decisions, where the next reviewer reads it.
+     - If a finding is unclear, ask before fixing any of them: findings are often related.
+     - A finding asking for something no criterion or the brief needs (a feature nothing calls): ask, do not build.
+   - Then fix the confirmed findings, the highest severity first, each with its failing input as a test first. Run
+     /verify, and go back to step 2 as fix round r+1. After three rounds, stop and ask the human, listing each
+     open finding with what you tried and the ruling you propose.
    - APPROVED WITH CHANGES: put the listed items in STATE `## Next` and tick. Do not edit before the tick; any
      edit means a new fix round.
    - APPROVED: tick.

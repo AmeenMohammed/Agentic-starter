@@ -14,3 +14,8 @@ Add lines through /retro; remove a line only when a check in verify.sh now enfor
 - [ ] Every criterion has a proof line; anything not run is written as `Parked: P<i> NOT RUN — <reason>`.
 - [ ] The diff contains only this task: no stray files, debug output or commented-out code.
 - [ ] New tests would fail if the feature were removed (no test that passes on an empty implementation).
+- [ ] Mutation check: for each realistic break (wrong constant or branch, missing side effect, empty return,
+      missing check for empty or malformed input), at least one test fails.
+- [ ] No expected value is computed by the code under test, and no test fails only on an intentional change
+      (a constant's value, exact wording) while missing real breakage.
+- [ ] Each Review Focus item this task owns has its test.
