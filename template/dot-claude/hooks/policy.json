@@ -2,6 +2,18 @@
   "hard": [".ai/.cache/", ".git/"],
   "secrets": [".env", ".env.*", "*.pem", "*.key", "*.p8", "*.p12", "*.pfx", "id_rsa*", "id_ed25519*", ".dev.vars", ".npmrc", ".netrc", "credentials.json", "service-account*.json"],
   "secret_ok": [".env.example", ".env.sample", ".env.template"],
+  "secret_tokens": [
+    {"name": "AWS access key", "match": "\\b(AKIA|ASIA)[0-9A-Z]{16}\\b"},
+    {"name": "GitHub token", "match": "\\bgh[pousr]_[A-Za-z0-9]{36,}\\b"},
+    {"name": "GitHub fine-grained token", "match": "\\bgithub_pat_[A-Za-z0-9_]{50,}"},
+    {"name": "Anthropic API key", "match": "\\bsk-ant-[A-Za-z0-9_-]{20,}"},
+    {"name": "OpenAI project key", "match": "\\bsk-(proj|svcacct|admin)-[A-Za-z0-9_-]{20,}"},
+    {"name": "Slack token", "match": "\\bxox[abposr]-[A-Za-z0-9-]{10,}"},
+    {"name": "Shopify access token", "match": "\\bshp(at|ca|pa|ss)_[a-fA-F0-9]{32}\\b"},
+    {"name": "Stripe live key", "match": "\\b(sk|rk)_live_[A-Za-z0-9]{20,}"},
+    {"name": "Google API key", "match": "\\bAIza[0-9A-Za-z_-]{35}"},
+    {"name": "private key", "match": "-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY( BLOCK)?-----"}
+  ],
   "gated": [
     ".claude/",
     "dot-claude/",
@@ -12,7 +24,17 @@
     "scripts/verify.sh",
     "scripts/project-checks.sh",
     "scripts/setup.sh",
-    "tests/workflow/"
+    "tests/workflow/",
+    ".github/workflows/", ".github/actions/",
+    ".eslintrc*", "eslint.config.*", "**/.eslintignore",
+    ".prettierrc*", "prettier.config.*", "**/.prettierignore",
+    "**/biome.json", "**/biome.jsonc", "**/.biome.json", "**/.biome.jsonc",
+    ".stylelintrc*", "stylelint.config.*", "**/.stylelintignore",
+    ".oxlintrc*", "oxlint.config.*",
+    ".markdownlint*",
+    "**/ruff.toml", "**/.ruff.toml", "**/.flake8",
+    "**/.shellcheckrc",
+    "**/.theme-check.yml"
   ],
   "append_only": [".ai/APPROVALS.md", ".ai/MISTAKES.md", ".ai/HISTORY.md"],
   "bash_edit_only": [".ai/"],
@@ -35,6 +57,7 @@
   "ask_commands": [
     {"match": "^(npm|pnpm|yarn|bun)\\s+(add|install|i)\\b(\\s+(--prefix|--dir|-C|--filter|-w|--workspace)(\\s+|=)\\S+|\\s+(?!(--prefix|--dir|-C|--filter|-w|--workspace)(\\s|=|$))-\\S+)*\\s+[^-\\s]|^(python[\\d.]*\\s+(\\S+\\s+)*-m\\s+)?(pip3?|uv\\s+pip)\\s+install\\b(?!(\\s+(-r|--requirement)(\\s+|=)\\S+)+\\s*$)|^(uv|poetry|cargo)\\s+add\\b|^go\\s+get\\b|^(gem|brew)\\s+install\\b", "reason": "Adding a dependency needs the human's approval (gate 1)."},
     {"match": "^gh\\s+pr\\s+(-\\S+(\\s+[^-\\s]\\S*)?\\s+)*(create|new)\\b", "reason": "Opening a pull request needs the human's approval."},
+    {"match": "(?is)^(psql|mysql|mariadb|sqlite3|sqlcmd|duckdb|clickhouse-client|cockroach\\s+sql)\\b.*\\b(drop(\\s|/\\*([^*]|\\*(?!/))*\\*/|--[^\\n]*(\\n|$))+((materialized|temporary|temp)(\\s|/\\*([^*]|\\*(?!/))*\\*/|--[^\\n]*(\\n|$))+)?(table|database|schema|view|index|sequence|function|type|extension|role|user)|truncate|delete(\\s|/\\*([^*]|\\*(?!/))*\\*/|--[^\\n]*(\\n|$))+from|alter(\\s|/\\*([^*]|\\*(?!/))*\\*/|--[^\\n]*(\\n|$))+table|update(\\s|/\\*([^*]|\\*(?!/))*\\*/|--[^\\n]*(\\n|$))+(\\\"[^\\\"]*\\\"|`[^`]*`|\\[[^\\]]*\\]|[\\w.])+((\\s|/\\*([^*]|\\*(?!/))*\\*/|--[^\\n]*(\\n|$))+(as(\\s|/\\*([^*]|\\*(?!/))*\\*/|--[^\\n]*(\\n|$))+)?\\w+)?(\\s|/\\*([^*]|\\*(?!/))*\\*/|--[^\\n]*(\\n|$))+set)\\b", "reason": "Destructive SQL through a database client changes or drops data: the human approves it (gates 4 and 6)."},
     {"match": "^wget\\b.*\\s--(post-data|post-file|body-data|body-file)\\b|^wget\\b.*\\s--method[=\\s]*(POST|PUT|PATCH|DELETE)\\b|^https?\\s+(-\\S+\\s+)*(POST|PUT|PATCH|DELETE)\\b", "reason": "An HTTP write to an outside service needs the human's approval (gate 2)."},
     {"match": "^curl\\b(?!(?=.*(https?://(localhost|127\\.0\\.0\\.1)(?=[:/'\"\\s]|$)|(^|[\\s'\"])(localhost|127\\.0\\.0\\.1):\\d))(?!.*https?://(?!(localhost|127\\.0\\.0\\.1)(?=[:/'\"\\s]|$)))).*(\\s(-X|--request)[\\s=]*(POST|PUT|PATCH|DELETE)\\b|\\s-[a-zA-Z]*[dFT]|\\s--(data\\S*|form\\S*|json|upload-file)\\b)", "reason": "An HTTP write to an outside service needs the human's approval (gate 2)."}
   ],

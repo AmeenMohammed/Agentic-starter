@@ -45,7 +45,7 @@ Details: [template/docs/workflow/LOOP.md](template/docs/workflow/LOOP.md).
 | `AGENTS.md` | Codex's role: read-only second opinion |
 | `dot-claude/settings.json` | Hook wiring, deny rules, no commit attribution |
 | `dot-claude/hooks/policy.json` | The single list of protected paths, denied and asked commands, MCP write words |
-| `dot-claude/hooks/guard_bash.py` | Bash tripwire: push/deploy/publish, destructive git, writes to protected paths through redirects, `sh -c`, heredocs, `eval`, interpreters, cp/mv/sed -i/dd/… |
+| `dot-claude/hooks/guard_bash.py` | Bash tripwire: push/deploy/publish, destructive git, writes to protected paths through redirects, `sh -c`, heredocs (and `$( )` inside unquoted ones), `eval`, interpreters, cp/mv/sed -i/dd/…, git config includes, destructive SQL (ask) |
 | `dot-claude/hooks/guard_files.py` | Edit/Write guard: secrets, append-only ledgers, immutable ADRs, evidence-gated ticks, STATE word cap; Read/Grep guard: secrets at any depth |
 | `dot-claude/hooks/guard_mcp.py` | Denies MCP tools whose names write to outside systems unless allow-listed |
 | `dot-claude/hooks/stop_check.py` | Before a session ends: verify the tree or record why not (once per tree) |
@@ -54,9 +54,9 @@ Details: [template/docs/workflow/LOOP.md](template/docs/workflow/LOOP.md).
 | `dot-claude/agents/` | `reviewer` (verdict), `defect-hunter` (plan-blind, no verdict), `researcher` (cited facts), `builder-check` (questions a plan leaves open) |
 | `dot-claude/commands/` | `/brief` `/milestone` `/adr` `/plan-milestone` `/build-task` `/verify` `/review` `/second-opinion` `/recheck` `/retro` |
 | `dot-claude/skills/` | Own: `create-skill` (incl. pinning third-party skills), `guard-change`, `ui-state-coverage`. Pinned third-party: see below |
-| `.githooks/` | `pre-commit` (staged tree = verified tree, ledgers, ticks, approval rows), `commit-msg`, `pre-push` (refuses a push from an agent's shell) |
+| `.githooks/` | `pre-commit` (staged tree = verified tree, ledgers, ticks, approval rows, committed tokens in known formats), `commit-msg`, `pre-push` (refuses a push from an agent's shell) |
 | `scripts/` | `verify.sh`, `project-checks.sh` (yours to fill), `setup.sh` |
-| `tests/workflow/run.py` | 444 cases for every guard and check, run in a throwaway repository |
+| `tests/workflow/run.py` | 557 cases for every guard and check, run in a throwaway repository |
 | `.ai/` | STATE, BRIEF, APPROVALS, MISTAKES, HISTORY, CHECKLIST, PREVENTIONS, and templates for ADRs, milestones, evidence, findings |
 | `docs/workflow/` | LOOP (why), FORMATS (exact line formats), ENFORCEMENT (rule → layer, stated limits), ADAPTING |
 
@@ -71,6 +71,7 @@ Each one is copied from upstream at a fixed commit with its license, and every f
 | `using-git-worktrees` | obra/superpowers (`22f0b46`) | MIT | Isolated parallel work | `.worktrees/` is pre-ignored |
 | `systematic-debugging` | obra/superpowers (`22f0b46`) | MIT | Root cause before any fix | Text only. `find-polluter.sh` left out: it reports "clean" when no test ran |
 | `impeccable` | pbakaus/impeccable (`skill-v3.0.7`) | Apache-2.0 | Design, critique, polish | 4.2+ downloads a native engine binary and registers hooks, so 3.0.7 is pinned. Its `npx impeccable` live mode asks first |
+| `click-path-audit` | affaan-m/ecc (`4adeee6`) | MIT (repository root) | Traces each button's handler call by call for later calls that undo earlier ones | Text only |
 | `emil-design-eng` | emilkowalski/skill (`cdc447a`) | MIT | Interaction and motion craft | Text only |
 | `taste-skill` | Leonxlnx/taste-skill (`v2.0.0`) | MIT | Visual direction for new pages | Newer versions ship 36 MB of images and a Stop hook. Uses the network for open image search and starts local Chrome |
 | `ui-ux-pro-max` | nextlevelbuilder/ui-ux-pro-max-skill (`8dcc92c`) | MIT | Style, palette and font search (local Python over CSV) | No network calls |

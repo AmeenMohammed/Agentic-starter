@@ -40,8 +40,10 @@ Verify passed on this tree, the review approved this tree, and every criterion h
 3. Auth, payments, personal data, secrets.
 4. Deleting files or data the human did not ask to delete.
 5. Workflow files: `.claude/`, `.githooks/`, `CLAUDE.md`, `AGENTS.md`, `skills-lock.json`, `scripts/verify.sh`,
-   `scripts/project-checks.sh`, `scripts/setup.sh`, `tests/workflow/`. A commit touching one needs a row added to
-   `.ai/APPROVALS.md` in that commit, quoting the human's words.
+   `scripts/project-checks.sh`, `scripts/setup.sh`, `tests/workflow/`, and what decides what the checks catch:
+   lint and format configs with their ignore files, and `.github/workflows/` (full list: `gated` in
+   `.claude/hooks/policy.json`). A commit touching one needs a row added to `.ai/APPROVALS.md` in that commit,
+   quoting the human's words.
 6. Data schema changes and migrations.
 
 Ask with options and a recommendation. Record each answer in `.ai/APPROVALS.md` (gated paths) or the milestone
@@ -72,8 +74,10 @@ exact action the human must take, then continue with work that does not depend o
 Skills load when the work matches; this file still wins over them.
 - **Loop:** `verification-before-completion` before claiming anything works; `systematic-debugging` for an
   unexpected failure or a bug, before changing code (not for the failing check a task writes on purpose);
-  `ui-state-coverage` before reviewing a UI task; `using-git-worktrees` for parallel work (worktrees go in the
-  ignored `.worktrees/`).
+  `ui-state-coverage` before reviewing a UI task; `click-path-audit` when a button or form "does nothing" or after
+  a change to shared state (its `superpowers:` pointers mean the bundled skills; its agent split names the
+  author's own app, so split by this project's pages; its findings go in the findings table, not its own block);
+  `using-git-worktrees` for parallel work (worktrees go in the ignored `.worktrees/`).
 - `systematic-debugging` notes: a `superpowers:<name>` pointer means the bundled skill of that name, and
   `superpowers:test-driven-development` means /build-task's failing check first. Its `find-polluter.sh` is left
   out because it reports "clean" when no test ran: bisect test files by hand. Its code samples are sketches: the

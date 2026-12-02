@@ -56,11 +56,15 @@ def checkout_rel(rel):
 
 def match(rel, patterns):
     """The first pattern covering rel. `dir/` covers everything under it, a pattern with a wildcard matches the
-    file name, anything else is an exact path. Case-insensitive, as on the default macOS file system."""
+    file name, `**/name` matches that exact file name at any depth, anything else is an exact path.
+    Case-insensitive, as on the default macOS file system."""
     r = checkout_rel(rel).lower()
     for p in patterns:
         q = p.lower()
-        if q.endswith("/"):
+        if q.startswith("**/"):
+            if os.path.basename(r) == q[3:]:
+                return p
+        elif q.endswith("/"):
             if r == q[:-1] or r.startswith(q):
                 return p
         elif any(c in q for c in "*?["):
@@ -92,11 +96,28 @@ def classify(rel, pol):
 
 
 def user_safety_path(full):
-    """The user's own Claude Code settings and hooks (`~/.claude`), which no agent edits by any route."""
-    home = os.path.realpath(os.path.expanduser("~/.claude"))
-    f = os.path.realpath(full)
+    """The user's own Claude Code settings and hooks (`~/.claude`) and global git config (`~/.gitconfig`,
+    `$XDG_CONFIG_HOME/git/`), which no agent edits by any route: a global git config can set core.hooksPath, an
+    include or an alias for every repository."""
+    # Compared without case: on the default macOS file system `~/.GITCONFIG` is the same file as `~/.gitconfig`.
+    home = os.path.realpath(os.path.expanduser("~/.claude")).lower()
+    f = os.path.realpath(full).lower()
+    xdg = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    gitdirs = {os.path.realpath(os.path.join(d, "git")).lower() for d in (xdg, os.path.expanduser("~/.config"))}
     return f == home or f.startswith(os.path.join(home, "hooks")) or (
-        f.startswith(home + os.sep) and os.path.basename(f).startswith("settings"))
+        f.startswith(home + os.sep) and os.path.basename(f).startswith("settings")) or (
+        f == os.path.realpath(os.path.expanduser("~/.gitconfig")).lower()) or any(
+        f == d or f.startswith(d + os.sep) for d in gitdirs)
+
+
+USER_SAFETY_FILES = ("~/.gitconfig", "~/.config/git/config", "~/.claude/settings.json",
+                     "~/.claude/settings.local.json")
+
+
+def user_safety_glob(pattern):
+    """A glob such as `~/.gitconfi[g]` that names one of the user's safety files, whether or not it exists yet."""
+    pat = os.path.expanduser(pattern).lower()
+    return any(fnmatch.fnmatchcase(os.path.expanduser(p).lower(), pat) for p in USER_SAFETY_FILES)
 
 
 def unattended(root):

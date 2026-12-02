@@ -7,17 +7,19 @@ holds, so nobody mistakes a written rule for an enforced one. Every row marked w
 | Rule | CLAUDE.md | Guard (Claude Code hook) | Git hook | verify.sh | Reviewer |
 |---|---|---|---|---|---|
 | No push (`send-pack`, `http-push` too), deploy (preview deploys too; Vercel, Netlify, Fly, Wrangler, Firebase, EAS with options before the action), publish (npm, twine, uv, poetry, hatch, flit), merge, release, repo/secret/workflow change via `gh` or a writing `gh api`, infra change | yes | `guard_bash` deny (also through `npx`/`dlx`/`bunx`/`pnpx`/`bun x`/`uvx`/`pipx run`, `env -S`, git aliases, global options before the action, value-taking ones like `--attr-source` included) + `permissions.deny` | `pre-push` refuses when `CLAUDECODE` is set | — | — |
-| No `git add`/`stage` of `-A`/`.`/`:` pathspec magic/`--pathspec-from-file`, `commit -a`, stash, `reset --hard`, `clean -f`, `--no-verify`, `HUSKY=0`, hooksPath change, alias writes, `GIT_CONFIG_*` env (prefix, `env`, `export`) (abbreviated options too) | yes | `guard_bash` deny | — | hooksPath checked | — |
+| No `git add`/`stage` of `-A`/`.`/`:` pathspec magic/`--pathspec-from-file`, `commit -a`, stash, `reset --hard`, `clean -f`, `--no-verify`, `HUSKY=0`, hooksPath change, alias writes, config includes (`include.path`, `includeIf.*.path`, by `git config` or `-c`, attached `-c<key>` too), section renames onto `core`/`alias`/`include*`, `GIT_CONFIG_*` env (prefix, `env`, `export`) (abbreviated options too) | yes | `guard_bash` deny | — | hooksPath checked | — |
 | No history plumbing (`commit-tree`, `update-ref`, `fast-import`, `replace`, `filter-branch`) | yes | `guard_bash` deny | — | — | — |
 | Commit, pull, cherry-pick, revert, rebase only with the human's approval | yes | `guard_bash` ask | — | — | — |
 | Commit message: one line, Conventional (`fixup!`/`squash!` of one too), no Co-Authored-By anywhere in the file | yes | — | `commit-msg` | — | — |
-| Never read or write secrets (by name, at any depth) | yes | `guard_bash` deny; `guard_files` deny on Edit/Write and Read/Grep (a Grep glob that names a secret too); `Read(./.env…)` deny rules | pre-commit refuses staged secrets | — | — |
+| Never read or write secrets (by name, at any depth) | yes | `guard_bash` deny; `guard_files` deny on Edit/Write and Read/Grep (a Grep glob that names a secret too); `Read(./.env…)` deny rules | pre-commit refuses staged secret files | — | — |
+| No committed tokens in known formats (`policy.json` `secret_tokens`: AWS, GitHub, Anthropic, OpenAI, Slack, Shopify, Stripe live, Google API, private-key headers) | yes | — | pre-commit `staged` scans added lines, binary files included; names file and line, never the value | — | — |
 | `.ai/.cache/` and `.git/` are never written by the agent | yes | `guard_bash` + `guard_files` deny | — | — | — |
-| The user's `~/.claude` settings and hooks are never written | yes | `guard_bash` + `guard_files` deny | — | — | — |
+| The user's `~/.claude` settings and hooks, and the global git config (`~/.gitconfig`, `~/.config/git/`), are never written | yes | `guard_bash` + `guard_files` deny | — | — | — |
 | `.ai/` edited only with Edit/Write (except `.ai/evidence/`) | yes | `guard_bash` deny | — | — | — |
 | Ledgers are append-only | yes | `guard_files` | pre-commit `ledgers` | — | — |
 | Accepted ADRs are immutable | yes | `guard_files` | — | — | — |
-| Workflow files need approval (gate 5) | yes | `guard_bash` + `guard_files` ask | pre-commit `staged` (row added in the same commit) | — | — |
+| Workflow files need approval (gate 5), lint/format configs and their ignore files, `.github/workflows/` and `.github/actions/` included | yes | `guard_bash` + `guard_files` ask | pre-commit `staged` (row added in the same commit) | — | — |
+| Destructive SQL through a database client (`psql`, `mysql`, `sqlite3`, … with drop/truncate/delete from/alter table/update … set on the command line) | yes | `guard_bash` ask | — | — | — |
 | Dependencies, PRs, outside HTTP writes (curl, wget `--post-*`/`--method`, httpie `POST`/`PUT`/`PATCH`/`DELETE`) need approval (a localhost URL exempts a curl write only when no other URL is present) | yes | `guard_bash` ask | — | — | — |
 | No unpinned package downloads (`npx`/`npm exec` of a non-dependency, `bunx`, `pnpx`, `bun x`, `uvx`, `pipx run`, `uv tool run`, `dlx`) | yes | `guard_bash` ask | — | — | — |
 | MCP tools that write to outside systems | yes | `guard_mcp` deny unless `mcp_allow` | — | — | — |
@@ -41,6 +43,8 @@ These are known gaps, written down so they are not mistaken for protection:
 1. **The Bash guard reads command text; it is not a sandbox.** It does not see inside a script file that is
    written and then run, paths built at run time, targets fed through `xargs`, archives extracted with
    `tar`/`unzip`, `patch`/`git apply` contents, sed's `e` command, or commands typed inside an editor it starts.
+   Command substitutions inside an unquoted heredoc are checked; a heredoc fed to a command that runs its own
+   language (a database client, `ssh`) is not read.
    Pre-commit still catches gated paths at commit time. `find -exec` is checked as if `{}` were the start path, so
    `find . -exec rm {} +` is refused even when `-name` narrows it.
 2. **Interpreter code is checked by mention plus write mechanism.** Code that names a protected path and can write
@@ -52,6 +56,9 @@ These are known gaps, written down so they are not mistaken for protection:
    A curl write to a host written without `http(s)://` passes when the command also holds a localhost URL.
    wget and httpie writes have no localhost exemption: a write to a local server asks too (over-protection). A
    GraphQL mutation sent through `gh api graphql -F query=@file` is not seen, because the file is not read.
+   The committed-token scan matches exact formats only: a password, a database URL with credentials or a vendor
+   not in `secret_tokens` passes, and it runs at commit time, not when the file is written. A false match blocks
+   the commit; the human commits it themselves.
 4. **A push the Bash guard cannot read is caught only by `pre-push`.** A push, `send-pack` or `http-push` from a
    script file, an interpreter or an alias defined elsewhere passes the guard; `pre-push` refuses it because
    Claude Code sets `CLAUDECODE=1` in every shell it starts. A push that also passes `--no-verify` that way skips
@@ -74,3 +81,9 @@ These are known gaps, written down so they are not mistaken for protection:
     time. Two bundled skills reach the network by design: `taste-skill`'s `assets.mjs` searches Openverse and
     Wikimedia for openly licensed images, and its `inspect.mjs` starts the local Chrome. Read a skill's scripts
     again before re-pinning it.
+13. **Destructive SQL is seen only on the command line.** SQL in a file (`psql -f`), piped or fed by a heredoc, or
+    sent by an ORM, a migration tool or a script is not read. Gate 6 still holds in CLAUDE.md. The match reads
+    the command line, not SQL syntax, so the words inside a string literal (`select 'drop table x'`) ask too.
+14. **Check configs are protected by file name.** Inline disables (`eslint-disable`, `# noqa`, `@ts-ignore`), a
+    config embedded in `package.json` or `pyproject.toml`, and build or test configs (`vite.config.*`,
+    `tsconfig.json`) are not gated; the reviewer looks for those.

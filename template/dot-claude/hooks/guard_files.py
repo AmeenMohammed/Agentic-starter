@@ -64,8 +64,8 @@ def main():
     if tool in ("Read", "Grep"):
         sys.exit(0)
     if wf.user_safety_path(full):
-        wf.emit(event, "deny", "`~/.claude` settings and hooks are the user's own safety configuration: never edited "
-                               "by an agent.")
+        wf.emit(event, "deny", "`~/.claude` settings and hooks, and the global git config, are the user's own safety "
+                               "configuration: never edited by an agent.")
     if rel is None:
         sys.exit(0)
     inner = wf.checkout_rel(rel)

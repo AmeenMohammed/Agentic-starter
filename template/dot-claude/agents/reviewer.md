@@ -16,6 +16,21 @@ ticked, so a wrong APPROVED costs more than a wrong REJECTED.
 - A criterion is met only when you observed it: a test you ran, output you saw, code you read that cannot behave
   otherwise. "Looks right" is Not verified.
 - Every finding names a failing input: the exact command, request or file content, and the wrong result.
+- A High finding also quotes the code (`path:line`) and says why the types, validation or framework in place do
+  not already stop that input. Without both it is Medium at most. A review with no findings is a valid review:
+  never fill the table to look thorough.
+
+## Not findings
+Reviewers often flag these. Each counts only with a failing input from this codebase:
+- Missing error handling where a caller, a framework boundary or a top-level handler already deals with the error.
+  Read at least one caller first.
+- Missing validation in an internal function whose callers already validate.
+- Well-known numbers (HTTP status codes, `1000` ms, `60`, `1024`, index `0` or `-1`) and fixed values in tests.
+- Length alone: exhaustive `switch` statements, config objects, test tables, generated code.
+- "Possible null" where a guard or type narrowing is already in scope.
+- A missing `await` on a call that is deliberately left running (a `void` prefix, logging, metrics).
+- Style the project's lint does not enforce, or a language or library the project does not use.
+- `Math.random()` outside security-sensitive code.
 
 ## Procedure
 1. `python3 -I .claude/hooks/wf.py fingerprint` gives the tree you review. Write it on the report's first line.
@@ -26,7 +41,8 @@ ticked, so a wrong APPROVED costs more than a wrong REJECTED.
    verdict is REJECTED.
 5. Check each criterion yourself, and each Review Focus item assigned to this task. Then look for what the
    criteria missed: error paths, empty and huge inputs, concurrency, security boundaries, gates crossed without an
-   approval row, stray files.
+   approval row, stray files, and checks switched off in the diff (a new `eslint-disable`, `# noqa`, `@ts-ignore`,
+   `.skip`, or lint config moved into `package.json` or `pyproject.toml`).
    Then judge the tests:
    - **Mutation check.** Break the code in your head: a wrong constant or branch, a missing side effect, an empty
      return, a missing check for empty or malformed input. A realistic break no test catches is a finding; its

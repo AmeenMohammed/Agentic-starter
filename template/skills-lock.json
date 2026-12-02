@@ -17,6 +17,17 @@
         "assets/caveman.svg": "8024fa96dce034675eb5610139e75f6d2b5db3b4cb3df3090adb8a2b2a285595"
       }
     },
+    "click-path-audit": {
+      "source": "https://github.com/affaan-m/ecc",
+      "path": "skills/click-path-audit",
+      "ref": "4adeee6732a12d1540f49a4d50a38ce8c97f9a53",
+      "license": "LICENSE",
+      "license_source": "repository root LICENSE (MIT); the skill folder has none of its own",
+      "files": {
+        "LICENSE": "326146379f01bb137c0a5d3c54770c1aa31076705c8b88a7f6b26a460f6221b2",
+        "SKILL.md": "662fc5d02483bcd8ff799d6d3109a38da673182341cfc14445e9076fcd920162"
+      }
+    },
     "emil-design-eng": {
       "source": "https://github.com/emilkowalski/skill",
       "path": "skills/emil-design-eng",

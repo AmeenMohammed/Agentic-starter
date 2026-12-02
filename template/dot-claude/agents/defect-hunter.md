@@ -18,6 +18,11 @@ builder's framing. You never give a verdict.
 1. `git diff <base>` and `git status --porcelain` to see the change, including untracked files.
 2. For each changed unit, ask what input breaks it: empty, huge, malformed, duplicate, concurrent, unauthorised,
    unicode, path traversal, time zones, retries, partial failure.
+   In JavaScript and TypeScript also probe: `array.forEach(async …)`, which nothing awaits; a promise with no
+   `await` or `.catch` in an event handler or constructor; `JSON.parse` of outside data with no `try`; an empty
+   `catch`; an `as` cast or `!` that hides a real type mismatch; user input merged into an object (`__proto__`);
+   and a handler whose later call undoes an earlier one (skill `click-path-audit`).
+   Skip the noise in `## Not findings` of `.claude/agents/reviewer.md` unless you have a failing input for it.
 3. Follow data across boundaries: user input to storage, storage to output, one service to another.
 4. Check that tests fail when the behaviour is removed; a test that passes on an empty implementation is a defect.
    Run the mutation check: for each realistic break (a wrong constant or branch, a dropped side effect, an empty

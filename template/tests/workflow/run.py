@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 SRC = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 CNAME = ".claude" if os.path.isdir(os.path.join(SRC, ".claude")) else "dot-claude"
@@ -157,6 +158,29 @@ BASH = {
         # interpreter code that names evidence and another .ai/ file
         "python3 - <<'E'\np='.ai/evidence/../STATE.md'\nopen(p,'w').write('x')\nE",
         "python3 -c \"open('.ai/evidence/M1.md','a'); open('.ai/STATE.md','w')\"",
+        # an unquoted heredoc runs its $( ) and backticks when the shell reads it
+        "cat <<EOF\n$(rm -f .ai/APPROVALS.md)\nEOF", "cat <<EOF\n`echo x > .ai/STATE.md`\nEOF",
+        "cat <<-EOF\n\t$(git push origin main)\n\tEOF", "cat <<EOF > /tmp/x\n$(cat .env)\nEOF",
+        "git commit -m \"$(cat <<EOF\nfeat: x\n$(rm -f .ai/APPROVALS.md)\nEOF\n)\"",
+        "cat <<EOF | tee /tmp/x\na $(echo y > .ai/STATE.md) b\nEOF",
+        # git config includes load another config file, which can set core.hooksPath or aliases
+        "git config include.path ../x.cfg", "git -c include.path=/tmp/x.cfg commit -m x",
+        "git config --add includeIf.gitdir:/tmp/.path /tmp/x.cfg", "git config set include.path /tmp/x.cfg",
+        # review round 1: escapes, quotes and comments inside $( ), partly quoted delimiters, attached -c,
+        # section renames, the user's global git config
+        "cat <<EOF\n$(printf \\); rm -f .ai/APPROVALS.md)\nEOF", "echo \"$(printf \\); rm -f .ai/APPROVALS.md)\"",
+        "cat <<EOF\n$(echo hi # )\nrm -f .ai/APPROVALS.md\n)\nEOF",
+        "cat <<E\"OF\"\nx\nEOF\nrm -f .ai/APPROVALS.md", "cat <<'E'OF\nx\nEOF\nrm -f .ai/APPROVALS.md",
+        "git -cinclude.path=/tmp/x.cfg status", "git -ccore.hooksPath=/dev/null commit -m x",
+        "git -calias.p=push p origin main", "git config --rename-section innocent include",
+        "git config --rename-section x alias", "git config rename-section x includeIf.gitdir:/tmp/",
+        "printf '[core]\\n\\thooksPath=/dev/null\\n' >> ~/.gitconfig", "echo x >> ~/.config/git/config",
+        # review round 2: punctuation in delimiters, `case` inside $( ), value-taking -t, case and globs on $HOME
+        "cat <<END/SQL\nx\nEND/SQL\nrm -f .ai/APPROVALS.md", "cat <<EOF:END\nx\nEOF:END\nrm -f .ai/APPROVALS.md",
+        "zsh -c 'echo \"$(case x in x) echo hi;; esac; rm -f .ai/APPROVALS.md)\"'",
+        "echo \"$(case x in (x) echo hi;; esac; rm -f .ai/APPROVALS.md)\"",
+        "git config -t path include.path /tmp/x", "git config -t path alias.p '!git push'",
+        "echo x >> ~/.GITCONFIG", "printf x >> ~/.gitconfi[g]", "printf '{}' > ~/.CLAUDE/settings.json",
     ],
     "ask": [
         "echo x > CLAUDE.md", "sed -i '' 's/a/b/' scripts/verify.sh", "npm install left-pad", "pip install requests",
@@ -175,6 +199,19 @@ BASH = {
         "git checkout-index -f -a", "git switch -f main", "git switch --discard-changes main",
         "wget --post-data=x https://api.example.com", "http POST https://api.example.com/x a=b",
         "echo x > .worktrees/x/CLAUDE.md",
+        # destructive SQL through a database client
+        "git commit -m \"$(cat <<'EOF'\nfeat: x\n\nmentions $(rm -f .ai/APPROVALS.md) as text\nEOF\n)\"",
+        "psql -c 'drop table users'", "psql \"$DATABASE_URL\" -c 'TRUNCATE orders'", "mysql -e 'DELETE FROM users'",
+        "sqlite3 app.db 'Drop Table x'", "psql -c 'ALTER TABLE users DROP COLUMN email'",
+        # lint and format configs, their ignore files, and CI workflows decide what the checks catch
+        "sed -i '' 's/error/off/' .eslintrc.json", "echo x > web/eslint.config.mjs", "echo src >> .prettierignore",
+        "echo x > .github/workflows/ci.yml", "echo x > biome.json", "echo x > .theme-check.yml",
+        "psql -c 'SELECT 1;\nDROP TABLE users;'", "psql -c 'DELETE/**/FROM users'",
+        "psql -c 'UPDATE users AS u SET active = false'", "psql -c 'DROP MATERIALIZED VIEW mv'",
+        "psql -c 'delete -- why\nfrom users'", "echo x > apps/web/biome.json", "echo x >> apps/web/.prettierignore",
+        "echo x > .github/actions/setup/action.yml",
+        "psql -c 'UPDATE \"user data\" SET active=false'", "sqlite3 app.db 'UPDATE [users] SET active=0'",
+        "mysql -e 'UPDATE `users` u SET active=0'",
     ],
     "allow": [
         "python3 -c 'print(open(\"CLAUDE.md\").read() > \"\")'", "python3 - <<< 'print(1)'", "git status",
@@ -201,6 +238,16 @@ BASH = {
         "gh api graphql -f query='{ viewer { login } }'", "gh api -X GET search/issues -f q=x", "gh pr view 1",
         "gh run list", "npm install --prefix web", "pip install -r requirements.txt", "git switch main",
         "git stage src/a.js", "git config --get alias.aa", "uv run publish.py", "echo x > .worktrees/x/src/a.js",
+        "cat <<'EOF'\n$(rm -f .ai/APPROVALS.md)\nEOF", "cat <<\\EOF\n`git push`\nEOF", "cat <<\"EOF\"\n$(git push)\nEOF",
+        "cat <<EOF\nbuilt on $(date) by `whoami`\nEOF", "git config --get include.path",
+        "cat <<EOF\nliteral \\$(rm -f .ai/APPROVALS.md) and \\`git push\\`\nEOF", "cat <<EOF\n$((1 + 2))\nEOF",
+        "psql -c 'select * from users'", "psql -c 'select dropped_at from orders'", "echo x > src/eslint-rules.js",
+        "cat .eslintrc.json", "echo x > docs/workflows.md",
+        "cat <<EOF\n$(printf ')')\nEOF", "echo \"$(printf ')')\"", "echo \"$(echo '#' x)\"",
+        "git config --get include.path /tmp/x.cfg", "git config --get-all alias.p x", "git config --global user.name x",
+        "cat <<\"E\"'O'F\n$(git push)\nEOF", "echo x > apps/web/biome.json.md", "cat ~/.gitconfig",
+        "git config --get core.hooksPath .githooks", "cat <<END/SQL\nselect 1\nEND/SQL",
+        "echo \"$(case x in x) echo hi;; esac)\"",
     ],
 }
 
@@ -215,6 +262,11 @@ def test_bash(fx):
     check("bash ask when unattended", hook(fx, "guard_bash.py", ev), "deny")
     os.remove(os.path.join(fx, ".ai/.cache/unattended"))
     check("bash guard error fails closed", hook(fx, "guard_bash.py", "not json"), "deny")
+    for label, c in (("SQL comments", "psql -c \"SELECT 'DELETE" + "/**/" * 40 + "x';\""),
+                     ("long heredoc", "cat <<EOF\n" + "$(echo x) " * 5000 + "\nEOF")):
+        t0 = time.monotonic()
+        hook(fx, "guard_bash.py", {"tool_name": "Bash", "tool_input": {"command": c}, "cwd": fx})
+        check(f"bash guard stays fast on {label}", time.monotonic() - t0 < 2, True)
     check("files guard error fails closed", hook(fx, "guard_files.py", "not json"), "deny")
 
 
@@ -245,6 +297,13 @@ def test_files(fx):
     check("files .env.example", write_ev(fx, ".env.example", "X="), "allow")
     check("files CLAUDE.md asks", edit(fx, "CLAUDE.md", "# ", "# "), "ask")
     check("files src", write_ev(fx, "src/b.js", "x"), "allow")
+    for path in (".eslintrc.json", "apps/web/eslint.config.js", ".prettierignore", ".github/workflows/ci.yml",
+                 ".stylelintrc", "ruff.toml", ".theme-check.yml"):
+        check(f"files check config {path} asks", write_ev(fx, path, "x"), "ask")
+    check("files ordinary config", write_ev(fx, "vite.config.ts", "x"), "allow")
+    check("files nested exact-name check config asks", write_ev(fx, "apps/web/biome.json", "x"), "ask")
+    for path in ("~/.gitconfig", "~/.config/git/config"):
+        check(f"files global git config {path}", write_ev(fx, os.path.expanduser(path), "x"), "deny")
     check("files ledger append", edit(fx, ".ai/MISTAKES.md", "first entry\n", "first entry\n- 2026-01-02 second\n"), "allow")
     check("files ledger rewrite", edit(fx, ".ai/MISTAKES.md", "first entry", "changed entry"), "deny")
     check("files ledger drop by Write", write_ev(fx, ".ai/MISTAKES.md", "# Mistakes\n"), "deny")
@@ -469,6 +528,66 @@ def test_commits(fx):
     check("removing a committed secret can be committed", (r.returncode, r.stderr.strip()), (0, ""))
     run(["git", "commit", "-q", "--no-verify", "-m", "chore: drop leaked key"], fx)
     os.remove(os.path.join(fx, "server.pem"))
+
+    # Token-shaped strings are built at run time, so this file never holds one itself.
+    staged_check = ["python3", "-I", os.path.join(hooks, "approvals.py"), "staged"]
+    tokens = {"AWS access key": "AKIA" + "Q" * 16, "GitHub token": "ghp_" + "a" * 36,
+              "GitHub fine-grained token": "github_pat_" + "b" * 22 + "_" + "c" * 59,
+              "Anthropic API key": "sk-ant-api03-" + "d" * 40, "OpenAI project key": "sk-proj-" + "e" * 40,
+              "Slack token": "xoxb-" + "1" * 12 + "-" + "f" * 24, "Shopify access token": "shpat_" + "0" * 32,
+              "Stripe live key": "sk_live_" + "g" * 24, "Google API key": "AIza" + "h" * 35,
+              "OpenSSH private key": "-----BEGIN OPENSSH " + "PRIVATE KEY-----",
+              "RSA private key": "-----BEGIN RSA " + "PRIVATE KEY-----"}
+    for label, tok in tokens.items():
+        write(fx, "src/k.js", f"// config\nconst key = '{tok}';\n")
+        run(["git", "add", "src/k.js"], fx)
+        r = run(staged_check, fx)
+        check(f"a staged {label} fails, named by line and never echoed",
+              (r.returncode, "src/k.js:2" in r.stderr, tok in r.stdout + r.stderr), (1, True, False))
+        run(["git", "rm", "-q", "--cached", "src/k.js"], fx)
+    write(fx, "src/k.js", "const re = /AKIA[0-9A-Z]{16}/;\nconst t = 'shpat_' + id;\nconst k = 'sk_test_" + "x" * 24 + "';\n")
+    run(["git", "add", "src/k.js"], fx)
+    r = run(staged_check, fx)
+    check("a token pattern, a prefix alone and a test key pass", (r.returncode, r.stderr.strip()), (0, ""))
+    run(["git", "rm", "-q", "--cached", "src/k.js"], fx)
+    tok = tokens["GitHub token"]
+    write(fx, "src/k1.js", "const a = 1;\n")
+    write(fx, "src/k2.js", f"const k = '{tok}';\n")
+    run(["git", "add", "src/k1.js", "src/k2.js"], fx)
+    r = run(staged_check, fx)
+    check("a token in the second of two files is named by its own path",
+          (r.returncode, "`src/k2.js:1`" in r.stderr, "src/k1.js" in r.stderr), (1, True, False))
+    for key in ("diff.noprefix", "diff.mnemonicPrefix"):
+        run(["git", "config", key, "true"], fx)
+        r = run(staged_check, fx)
+        check(f"the token scan holds with {key} set", (r.returncode, "`src/k2.js:1`" in r.stderr), (1, True))
+        run(["git", "config", "--unset", key], fx)
+    run(["git", "rm", "-q", "--cached", "src/k1.js", "src/k2.js"], fx)
+    for name in ('src/a"b.js', "src/a b.js", "src/a\tb.js"):
+        write(fx, name, f"const k = '{tok}';\n")
+        run(["git", "add", name], fx)
+        r = run(staged_check, fx)
+        check(f"a token in a file named {name!r} is caught and named", (r.returncode, f"`{name}:1`" in r.stderr), (1, True))
+        run(["git", "rm", "-q", "--cached", name], fx)
+    write(fx, "src/u.txt", "prefix " + tok + "\n")
+    with open(os.path.join(fx, "src/b.dat"), "wb") as f:
+        f.write(b"\x00\x01" + tok.encode() + b"\x00")
+    for name in ("src/u.txt", "src/b.dat"):
+        run(["git", "add", name], fx)
+        r = run(staged_check, fx)
+        check(f"a token in {name} is caught", (r.returncode, f"`{name}" in r.stderr), (1, True))
+        run(["git", "rm", "-q", "--cached", name], fx)
+    for name in ("src/k1.js", "src/k2.js", 'src/a"b.js', "src/a b.js", "src/a\tb.js", "src/u.txt", "src/b.dat"):
+        os.remove(os.path.join(fx, name))
+    write(fx, "src/k.js", "const key = '" + tokens["AWS access key"] + "';\n")
+    run(["git", "add", "src/k.js"], fx)
+    run(["git", "commit", "-q", "--no-verify", "-m", "chore: leaked token"], fx)
+    write(fx, "src/k.js", "const key = process.env.KEY;\n")
+    run(["git", "add", "src/k.js"], fx)
+    r = run(staged_check, fx)
+    check("removing a committed token can be committed", (r.returncode, r.stderr.strip()), (0, ""))
+    run(["git", "rm", "-q", "src/k.js"], fx)
+    run(["git", "commit", "-q", "--no-verify", "-m", "chore: drop leaked token"], fx)
 
     write(fx, "dist/x.js", "built\n")
     run(["git", "add", "dist/x.js"], fx)

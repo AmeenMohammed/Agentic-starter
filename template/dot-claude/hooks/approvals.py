@@ -3,7 +3,8 @@
 
 CLI: approvals.py staged | ledgers | ticks
   staged   every staged gated path (both sides of a rename) is covered by an APPROVALS row added in this commit;
-           no secret or hard path is staged; prints the added rows for the human
+           no secret or hard path is staged; no added line holds a token in a known format (policy
+           `secret_tokens`); prints the added rows for the human
   ledgers  append-only files keep every earlier line: HEAD -> staged -> working copy
   ticks    every task ticked in this commit has consistent evidence
 
@@ -12,6 +13,7 @@ A path covers itself exactly; a directory row (`dir/sub/`, at least two levels d
 """
 import os
 import re
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -64,6 +66,48 @@ def added_lines(old, new):
     return new_lines[len(old_lines):] if new_lines[:len(old_lines)] == old_lines else new_lines
 
 
+def token_hits(root, pol):
+    """Added lines in the staged diff that hold a token in a known exact format. Names the file, line and kind,
+    never the value, so the error output does not spread the secret further."""
+    # Fixed prefixes override the user's diff.noprefix / diff.mnemonicPrefix; --text diffs binary files too.
+    out = subprocess.run(["git", "-C", root, "-c", "core.quotePath=false", "diff", "--cached", "-U0", "--no-color",
+                          "--no-ext-diff", "--no-textconv", "--text", "--no-relative", "--src-prefix=a/",
+                          "--dst-prefix=b/", "-M"], capture_output=True)
+    if out.returncode != 0:
+        return [f"could not read the staged diff to scan for tokens: {out.stderr.decode('utf-8', 'replace')[:200]}"]
+    rules = [(t["name"], re.compile(t["match"])) for t in pol.get("secret_tokens", [])]
+    errs, path, line, in_hunk = [], "?", 0, False
+    # Split on newlines only: str.splitlines() would also break at U+2028 and similar inside file content.
+    for l in out.stdout.decode("utf-8", "replace").split("\n"):
+        if l.startswith("diff --git "):
+            path, in_hunk = "?", False
+        elif not in_hunk and l.startswith("+++ "):
+            path = diff_path(l[4:])
+        elif l.startswith("@@"):
+            m = re.match(r"@@ -\S+ \+(\d+)", l)
+            line, in_hunk = (int(m.group(1)) if m else 0), True
+        elif in_hunk and l.startswith("+"):
+            hit = next((name for name, rx in rules if rx.search(l[1:])), None)
+            if hit:
+                errs.append(f"`{path}:{line}` adds what looks like a {hit}. Remove it, load it from the environment, "
+                            "and rotate the key if it was real. (A false match: the human commits it themselves.)")
+            line += 1
+    return errs
+
+
+def diff_path(field):
+    """The path in a `+++ b/<path>` header. Git C-quotes a path holding `"`, `\\` or control characters, and ends
+    a path holding a space with a tab."""
+    if field.startswith('"') and field.endswith('"'):
+        # With core.quotePath=false only ASCII control characters are octal; other text stays as it is.
+        field = re.sub(r'\\([0-7]{3}|.)', lambda m: chr(int(m.group(1), 8)) if len(m.group(1)) == 3 else
+                       {"t": "\t", "n": "\n", "r": "\r", "a": "\a", "b": "\b", "f": "\f", "v": "\v"}.get(
+                           m.group(1), m.group(1)), field[1:-1])
+    else:
+        field = field.rstrip("\t")
+    return field[2:] if field.startswith("b/") else field
+
+
 def staged(root, pol):
     out = wf.git(root, "diff", "--cached", "--name-status", "-M", "-z")
     fields = [f for f in out.stdout.split("\0") if f]
@@ -89,6 +133,7 @@ def staged(root, pol):
         elif cls == "gated" and not any(covers(rp, p) for _l, r in rows for rp in r[2]):
             errs.append(f"`{p}` is workflow configuration: add a row to {LEDGER} in this commit naming `{p}` "
                         "(or its directory, two levels deep) with the human's words")
+    errs += token_hits(root, pol)
     if rows:
         print("Approval rows in this commit:")
         for line, _r in rows:

@@ -28,7 +28,15 @@ WRITE_REDIRS = {">", ">>", ">|", "&>", "&>>", "<>", ">&"}
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 KEYWORDS = {"if", "then", "do", "else", "elif", "while", "until", "{", "}", "!", "fi", "done", "esac"}
 WRAPPERS_SIMPLE = {"nohup", "command", "exec", "builtin", "caffeinate"}
-HD_RE = re.compile(r"<<(?!<)(-?)[ \t]*\\?(['\"]?)([A-Za-z_][\w.-]*)\2")
+# A heredoc delimiter is one shell word, which can mix quoted and unquoted parts: `E"OF"` and `'E'OF` end at EOF.
+HD_RE = re.compile(r"<<(?!<)(-?)[ \t]*((?:[^\s;&|<>()'\"\\`$]|\\.|'[^'\n]*'|\"[^\"\n]*\")+)")
+
+
+def heredoc_word(word):
+    """(delimiter, quoted) for a heredoc word: quotes and backslashes are removed, and any of them makes the body
+    literal (no expansion)."""
+    quoted = any(c in word for c in "'\"\\")
+    return re.sub(r"\\(.)|'([^']*)'|\"([^\"]*)\"", lambda m: m.group(1) or m.group(2) or m.group(3) or "", word), quoted
 RANK = {"user": 4, "hard": 4, "secret": 3, "ai": 2, "gated": 1, None: 0}
 OPENERS = {"(", "$(", ">(", "<("}
 
@@ -120,8 +128,11 @@ def target_class(word, cwd, recursive=False):
     w = expand(word, cwd)
     full = w if os.path.isabs(w) else os.path.join(cwd, w)
     if any(c in w for c in "*?["):
-        classes = []
+        classes = ["user"] if wf.user_safety_glob(full) else []
         for hit in glob.glob(full):
+            if wf.user_safety_path(hit):
+                classes.append("user")
+                continue
             classes.append(reach(wf.rel_path(hit, ROOT)) if os.path.isdir(hit) else path_class(wf.rel_path(hit, ROOT)))
         base_rel = wf.rel_path(os.path.dirname(full) or cwd, ROOT)
         if base_rel is not None:
@@ -149,7 +160,7 @@ def target_class(word, cwd, recursive=False):
 
 def class_reason(cls, label):
     return {
-        "user": f"`{label}` is the user's own Claude Code configuration: no agent changes it, by any route.",
+        "user": f"`{label}` is the user's own Claude Code or git configuration: no agent changes it, by any route.",
         "hard": f"`{label}` is written only by scripts/verify.sh or by git itself, never by an agent.",
         "secret": f"`{label}` may hold secrets: agents never read or write it. Ask the human for what you need.",
         "ai": f"`{label}`: edit `.ai/` files with the Edit or Write tool so the file guard can check ledgers and ticks "
@@ -264,10 +275,17 @@ def lang_of(cmd):
 
 # --- lexing -------------------------------------------------------------------------------------------------------
 
+def heredoc_substitutions(body):
+    """The shell runs `$( )` and backticks inside an unquoted heredoc as it reads it, whatever command takes the
+    text. A backslash-escaped `\\$` or `` \\` `` stays literal."""
+    return inner_substitutions(re.sub(r"\\[\\$`]", "_", body))
+
+
 def split_heredocs(text):
-    """Replaces each heredoc with a `<< __HD<n>__` placeholder and returns the bodies. Scans with quote state, so a
-    `<<WORD` inside quotes, a comment or `$(( ))` is text, not a heredoc that would hide the lines after it."""
-    out, bodies, pending, quote, i, n = [], [], [], None, 0, len(text)
+    """Replaces each heredoc with a `<< __HD<n>__` placeholder and returns the bodies, plus the command
+    substitutions found in unquoted ones. Scans with quote state, so a `<<WORD` inside quotes, a comment or
+    `$(( ))` is text, not a heredoc that would hide the lines after it."""
+    out, bodies, subs, pending, quote, i, n = [], [], [], [], None, 0, len(text)
     while i < n:
         c = text[i]
         if quote == "'":
@@ -305,13 +323,14 @@ def split_heredocs(text):
             out.append(text[i:j])
             i = j
         elif c == "<" and (m := HD_RE.match(text, i)) and (i == 0 or text[i - 1] != "<"):
-            pending.append((m.group(3), bool(m.group(1))))
+            delim, quoted = heredoc_word(m.group(2))
+            pending.append((delim, bool(m.group(1)), quoted))
             out.append(f"<< __HD{len(bodies) + len(pending) - 1}__")
             i = m.end()
         elif c == "\n" and pending:
             out.append("\n")
             i += 1
-            for delim, strip in pending:
+            for delim, strip, quoted in pending:
                 body = []
                 while i < n:
                     j = text.find("\n", i)
@@ -320,12 +339,14 @@ def split_heredocs(text):
                         break
                     body.append(line)
                 bodies.append("\n".join(body))
+                if not quoted:
+                    subs.extend(heredoc_substitutions(bodies[-1]))
             pending = []
         else:
             out.append(c)
             i += 1
     bodies.extend("" for _ in pending)
-    return "".join(out), bodies
+    return "".join(out), bodies, subs
 
 
 def expand_braces(word):
@@ -336,15 +357,51 @@ def expand_braces(word):
     return [w for alt in m.group(1).split(",") for w in expand_braces(word[:m.start()] + alt + word[m.end():])]
 
 
+def substitution_end(s, start):
+    """Index just past the `)` that closes a `$(` whose body starts at `start`. Parentheses inside quotes, after a
+    backslash or in a `#` comment do not count, as in the shell: `$(printf \\); rm x)` runs `rm x`. Between `case`
+    and `esac` a `)` ends a pattern, not the substitution."""
+    depth, cases, j, n = 1, 0, start, len(s)
+    while j < n:
+        c = s[j]
+        word = re.match(r"(case|esac)(?![\w-])", s[j:j + 5]) if (j == start or s[j - 1] in " \t\n;&|(") else None
+        if word:
+            cases += 1 if word.group(1) == "case" else -1 if cases else 0
+            j += 4
+            continue
+        if cases and c in "()":
+            j += 1
+            continue
+        if c == "\\":
+            j += 2
+            continue
+        if c == "'":
+            k = s.find("'", j + 1)
+            j = n if k < 0 else k + 1
+            continue
+        if c == '"':
+            k = j + 1
+            while k < n and s[k] != '"':
+                k += 2 if s[k] == "\\" else 1
+            j = k + 1
+            continue
+        if c == "#" and (j == start or s[j - 1] in " \t\n;&|("):
+            k = s.find("\n", j)
+            j = n if k < 0 else k
+            continue
+        depth += {"(": 1, ")": -1}.get(c, 0)
+        j += 1
+        if depth == 0:
+            return j
+    return n + 1
+
+
 def inner_substitutions(s):
     """Commands inside $( ... ) and backticks within a double-quoted string."""
     found, i = [], 0
     while i < len(s):
         if s.startswith("$(", i):
-            depth, j = 1, i + 2
-            while j < len(s) and depth:
-                depth += {"(": 1, ")": -1}.get(s[j], 0)
-                j += 1
+            j = substitution_end(s, i + 2)
             found.append(s[i + 2:j - 1])
             i = j
         elif s[i] == "`":
@@ -530,26 +587,37 @@ def longopt(a, full, least):
     return len(a) >= least and full.startswith(a)
 
 
+INCLUDE_KEY = re.compile(r"(include|includeif\..*)\.path$", re.I)
+INCLUDE_MSG = ("No git config includes: an included file can set core.hooksPath or aliases that this guard never "
+               "sees. Ask the human.")
+
+
 def git_c(value):
     low = value.lower()
     if "hookspath" in low:
         add("deny", "Never point git at other hooks: `.githooks/` checks every commit.")
     if low.startswith("alias."):
         add("deny", "No git aliases from the command line: an alias can run any git command (`-c alias.p=push`).")
+    if INCLUDE_KEY.match(low.split("=", 1)[0]):
+        add("deny", INCLUDE_MSG)
 
 
 COMMIT_ALL = "`git commit -a` stages every tracked change: stage explicit paths with `git add`, then commit."
-CONFIG_VALUE_OPTS = ("-f", "--file", "--blob", "--type", "--default", "--comment", "--value")
+CONFIG_VALUE_OPTS = ("-f", "--file", "--blob", "-t", "--type", "--default", "--comment", "--value")
 
 
 def git_config(args, joined):
-    if "hookspath" in joined.lower() and (len(nonopts(args, CONFIG_VALUE_OPTS)) > 1
-                                          or re.search(r"--(unset|replace-all|add)", joined)):
-        add("deny", "Never point git at other hooks: `.githooks/` checks every commit.")
     vals = nonopts(args, CONFIG_VALUE_OPTS)
     verb = vals[0] if vals[:1] and vals[0] in ("set", "get", "unset", "list", "edit", "remove-section",
                                                   "rename-section") else None
     vals = vals[1:] if verb else vals
+    # `--get <key> <value-pattern>` only reads: the second word filters values, it does not set one.
+    reads = verb in ("get", "list") or any(a in ("-l", "--list") or longopt(a, "--get", 5) or
+                                             longopt(a, "--get-all", 6) or longopt(a, "--get-regexp", 6) or
+                                             longopt(a, "--get-urlmatch", 6) for a in args)
+    if "hookspath" in joined.lower() and not reads and (len(vals) > 1 or re.search(r"--(unset|replace-all|add)",
+                                                                                     joined) or verb == "unset"):
+        add("deny", "Never point git at other hooks: `.githooks/` checks every commit.")
     if verb == "edit" or any(a == "-e" or longopt(a, "--edit", 4) for a in args):
         add("deny", "`git config --edit` changes the config in an editor the guard cannot see. Ask the human.")
     sections = verb in ("remove-section", "rename-section") or any(
@@ -557,9 +625,14 @@ def git_config(args, joined):
     if sections and vals and vals[0].lower().split(".")[0] == "core":
         add("deny", "Removing or renaming the `core` config section drops core.hooksPath, the hooks that check "
                     "every commit.")
-    if vals and vals[0].lower().startswith("alias.") and (len(vals) > 1 or verb == "set" or any(
-            a in ("--add", "--replace-all") for a in args)):
+    if sections and len(vals) > 1 and re.match(r"(core|alias|include|includeif)(\.|$)", vals[1].lower()):
+        add("deny", f"Renaming a config section to `{vals[1]}` turns its keys into hooks settings, aliases or "
+                    "includes this guard never sees. Ask the human.")
+    writes = not reads and (len(vals) > 1 or verb == "set" or any(a in ("--add", "--replace-all") for a in args))
+    if vals and vals[0].lower().startswith("alias.") and writes:
         add("deny", "No new git aliases: an alias hides the command it runs from this guard. Use the full command.")
+    if vals and INCLUDE_KEY.match(vals[0]) and writes:
+        add("deny", INCLUDE_MSG)
 
 
 def git_cmd(argv, cwd):
@@ -569,6 +642,9 @@ def git_cmd(argv, cwd):
         if a in ("-c", "--config-env") and i + 1 < len(argv):
             git_c(argv[i + 1])
             i += 2
+        elif a.startswith("-c") and len(a) > 2:  # git also takes the value attached: `-ccore.hooksPath=x`
+            git_c(a[2:])
+            i += 1
         elif a.startswith("--config-env="):
             git_c(a.split("=", 1)[1])
             i += 1
@@ -997,13 +1073,13 @@ def analyze(text, cwd, depth=0):
         add("deny", "The command nests shells too deeply to check. Write it to a script file instead.")
         return cwd
     text = text.replace("\\\n", " ")
-    text, bodies = split_heredocs(text)
+    text, bodies, hd_subs = split_heredocs(text)
     try:
         toks, subs = lex(text)
     except ValueError as e:
         add("deny", f"The guard could not parse this command ({e}). Simplify it or write it to a script file.")
         return cwd
-    for s in subs:
+    for s in hd_subs + subs:
         analyze(s, cwd, depth + 1)
 
     segments, cur, prev_sep = [], [], None
