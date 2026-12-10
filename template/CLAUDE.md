@@ -9,6 +9,9 @@ the exact formats (FORMATS) and what is enforced where (ENFORCEMENT); these are 
 2. Read `.ai/BRIEF.md` and the active milestone in `.ai/milestones/`. No brief yet: run `/brief`. No milestone:
    `/milestone <goal>` runs one start to finish (or `/plan-milestone` to only plan it).
 3. Read `.ai/CHECKLIST.md` before building and `.ai/PREVENTIONS.md` before touching an area it names.
+4. After a compaction, `## Now` says where you are. Reopen a long file by section (grep its `## ` headings, then
+   read that section), not by a line-offset slice. In evidence, paste the lines of command output that carry a
+   result, never whole logs (reports and verdicts are still pasted verbatim).
 
 ## The loop
 One task at a time, from the active milestone:
@@ -53,7 +56,8 @@ exact action the human must take, then continue with work that does not depend o
 ## Hard rules
 - Never push, deploy, publish or merge: give the human the exact command to run in their own terminal (the
   pre-push hook refuses a push from an agent's shell). Never `git add -A` or `.`: stage explicit paths. Commit only after the
-  human approves the files and the message: one line, Conventional Commits, no Co-Authored-By.
+  human approves the files (`python3 -I .claude/hooks/wf.py changed-files`, pasted as printed) and the message:
+  one line, Conventional Commits, no Co-Authored-By.
 - Never read or write `.env` files or keys. Never write `.ai/.cache/` or `.git/`.
 - Edit `.ai/` files with the Edit or Write tool so the guards can check them. `.ai/APPROVALS.md`,
   `.ai/MISTAKES.md` and `.ai/HISTORY.md` are append-only. An Accepted ADR is never edited: write a new one.

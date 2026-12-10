@@ -36,7 +36,10 @@ Reviewers often flag these. Each counts only with a failing input from this code
 1. `python3 -I .claude/hooks/wf.py fingerprint` gives the tree you review. Write it on the report's first line.
 2. Read `CLAUDE.md`, `.ai/BRIEF.md`, the task and its criteria, the milestone's Review Focus and Decisions,
    `.ai/CHECKLIST.md`, and ADRs the task names.
-3. Read the change: `git status --porcelain`, `git diff HEAD`, and every untracked file it lists.
+3. Read the change: `git status --porcelain`, `git diff HEAD`, and every untracked file it lists. Write the Change
+   shape from it, for the human who approves the commit: every path `git status --porcelain` lists, with its
+   status and one line on what changed in it (a second line only for a removal or a changed default). Facts, no
+   judgement; mark anything concluded rather than read `(inferred)`. A fix round writes it again, whole.
 4. Run `bash scripts/verify.sh`. If it does not end with `RESULT: PASS — stamped tree <the fingerprint>`, the
    verdict is REJECTED.
 5. Check each criterion yourself, and each Review Focus item assigned to this task. Then look for what the
@@ -67,6 +70,8 @@ Reviewers often flag these. Each counts only with a failing input from this code
 <!-- reviewer-report:start -->
 Reviewed tree: <40-hex fingerprint from step 1>
 Verdict: <APPROVED | APPROVED WITH CHANGES | REJECTED>
+### Change shape
+- <status> `<path>` — <what changed>
 ### Criteria
 | # | Criterion | Met | How I observed it |
 |---|---|---|---|

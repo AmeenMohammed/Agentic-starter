@@ -10,8 +10,10 @@ Each change below is gate 5: make it with the human's approval and an `.ai/APPRO
    (`config/master.key`, `*.tfvars`, `serviceAccount.json`).
 3. **Deny commands** (`deny_commands`, ~10 min): add this project's deploy and production commands. Patterns run
    against the command after env assignments and wrappers are removed, anchored with `^`.
-4. **MCP tools** (`mcp_allow`, as needed): when a write-named MCP tool is safe here (a local browser, a scratch
-   database), add its exact name or a narrow glob.
+4. **MCP tools** (`mcp_allow`, as needed): an MCP tool is allowed when its name starts with a read verb
+   (`mcp_read_verbs`), denied when any word of it is a write word, and asks otherwise. When such a tool is safe
+   here (a local browser, a scratch database, `take_screenshot`, `resolve-library-id`), add its exact name or a
+   narrow glob.
 
 ## Adding a gated path
 Add it to `gated` in `policy.json`; the Bash guard, the file guard and pre-commit all read that one list. Add a
@@ -24,6 +26,15 @@ Project checks go in `scripts/project-checks.sh`. Workflow checks (about the age
 ## Unattended runs
 `touch .ai/.cache/unattended` (the human runs this; agents cannot write `.ai/.cache/`). Every ask becomes a deny,
 and the agent parks those items in `.ai/STATE.md ## Waiting`. Remove the file to go back to attended mode.
+
+Two hooks help a long run survive on macOS: `keep_awake.sh` holds idle sleep for 4 h after each prompt (released at
+session end; off with `WF_KEEP_AWAKE=0` in the environment), and `notify_stop_failure.sh` shows a desktop
+notification when a turn stops on an API error. Remove their entries from `.claude/settings.json` to drop them.
+
+## Prompt sizes
+`prompt_word_caps` in `policy.json` caps CLAUDE.md, AGENTS.md, each command, agent and local skill. When a command
+outgrows its cap, move a procedure only some runs need into its own file and name that file where it applies;
+`prompts_check` fails on a named path that does not exist. Raise a cap only when the text is all needed every run.
 
 ## Adopting into an existing repository
 `new-project.sh` checks everything before it copies anything. It refuses a directory that already has

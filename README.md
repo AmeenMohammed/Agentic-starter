@@ -44,19 +44,20 @@ Details: [template/docs/workflow/LOOP.md](template/docs/workflow/LOOP.md).
 | `CLAUDE.md` | The rules: loop, done-means, gates, hard rules, feedback, output contract |
 | `AGENTS.md` | Codex's role: read-only second opinion |
 | `dot-claude/settings.json` | Hook wiring, deny rules, no commit attribution |
-| `dot-claude/hooks/policy.json` | The single list of protected paths, denied and asked commands, MCP write words |
+| `dot-claude/hooks/policy.json` | The single list of protected paths, denied and asked commands, MCP write words and read verbs, prompt word caps |
 | `dot-claude/hooks/guard_bash.py` | Bash tripwire: push/deploy/publish, destructive git, writes to protected paths through redirects, `sh -c`, heredocs (and `$( )` inside unquoted ones), `eval`, interpreters, cp/mv/sed -i/dd/…, git config includes, destructive SQL (ask) |
 | `dot-claude/hooks/guard_files.py` | Edit/Write guard: secrets, append-only ledgers, immutable ADRs, evidence-gated ticks, STATE word cap; Read/Grep guard: secrets at any depth |
-| `dot-claude/hooks/guard_mcp.py` | Denies MCP tools whose names write to outside systems unless allow-listed |
+| `dot-claude/hooks/guard_mcp.py` | MCP tools are unknown until their name proves a read: a GraphQL mutation in the input or a write word denies, a name starting with a read verb allows, anything else asks (deny when unattended); `mcp_allow` overrides all but the mutation check |
 | `dot-claude/hooks/stop_check.py` | Before a session ends: verify the tree or record why not (once per tree) |
 | `dot-claude/hooks/session_start.sh` | Prints STATE, the stamp status and config warnings at session start |
-| `dot-claude/hooks/{wf,evidence,approvals,config_check,skills_check}.py` | Shared library and the checks behind verify and pre-commit |
+| `dot-claude/hooks/keep_awake.sh`, `notify_stop_failure.sh` | macOS: hold idle sleep for 4 h after each prompt (released at session end); a desktop notification when a turn stops on an API error. Fail open |
+| `dot-claude/hooks/{wf,evidence,approvals,config_check,skills_check,prompts_check}.py` | Shared library and the checks behind verify and pre-commit; `wf.py changed-files` prints the file list a commit is approved from |
 | `dot-claude/agents/` | `reviewer` (verdict), `defect-hunter` (plan-blind, no verdict), `researcher` (cited facts), `builder-check` (questions a plan leaves open) |
 | `dot-claude/commands/` | `/brief` `/milestone` `/adr` `/plan-milestone` `/build-task` `/verify` `/review` `/second-opinion` `/recheck` `/retro` |
 | `dot-claude/skills/` | Own: `create-skill` (incl. pinning third-party skills), `guard-change`, `ui-state-coverage`. Pinned third-party: see below |
 | `.githooks/` | `pre-commit` (staged tree = verified tree, ledgers, ticks, approval rows, committed tokens in known formats), `commit-msg`, `pre-push` (refuses a push from an agent's shell) |
 | `scripts/` | `verify.sh`, `project-checks.sh` (yours to fill), `setup.sh` |
-| `tests/workflow/run.py` | 557 cases for every guard and check, run in a throwaway repository |
+| `tests/workflow/run.py` | 633 cases for every guard and check, run in a throwaway repository |
 | `.ai/` | STATE, BRIEF, APPROVALS, MISTAKES, HISTORY, CHECKLIST, PREVENTIONS, and templates for ADRs, milestones, evidence, findings |
 | `docs/workflow/` | LOOP (why), FORMATS (exact line formats), ENFORCEMENT (rule → layer, stated limits), ADAPTING |
 

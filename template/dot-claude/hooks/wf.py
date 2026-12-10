@@ -2,7 +2,7 @@
 """Shared workflow library for the hooks and scripts: policy, repo-relative paths, hook decisions, the tree
 fingerprint and the verify stamp.
 
-CLI: wf.py fingerprint | check-stamp [--staged] | stamp-status | check-state
+CLI: wf.py fingerprint | check-stamp [--staged] | stamp-status | check-state | changed-files
 """
 import fnmatch
 import json
@@ -216,9 +216,45 @@ def check_state(root, pol):
     return errs
 
 
+def changed_files(root):
+    """The list a commit is approved from, generated so a small change cannot drop out of a hand-written summary:
+    what is staged (against HEAD, or the empty tree before the first commit), then what the commit leaves out.
+    None outside a git repository."""
+    if git(root, "rev-parse", "--git-dir").returncode != 0:
+        return None
+    head = git(root, "rev-parse", "--verify", "-q", "HEAD").stdout.strip()
+    # The empty tree's id depends on the repository's hash algorithm, so git computes it.
+    base = head or git(root, "hash-object", "-t", "tree", "/dev/null").stdout.strip()
+    staged = git(root, "-c", "core.quotePath=false", "diff", "--cached", "--name-status", "-M", base)
+    unstaged = git(root, "-c", "core.quotePath=false", "diff", "--name-status")
+    untracked = git(root, "-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard")
+    if staged.returncode or unstaged.returncode or untracked.returncode:
+        return None
+    lines = staged.stdout.splitlines()
+    if not lines:
+        out = ["CHANGED_FILES: 0 · nothing is staged"]
+    else:
+        against = f"staged against HEAD {head[:12]}" if head else "first commit, against the empty tree"
+        out = [f"CHANGED_FILES: {len(lines)} · {against}"] + lines
+    left = unstaged.stdout.splitlines() + ["??\t" + p for p in untracked.stdout.splitlines()]
+    if left:
+        out += [f"NOT_STAGED: {len(left)} · left out of this commit"] + left
+    return out
+
+
 def main(argv):
     root = repo_root()
     cmd = argv[1] if len(argv) > 1 else ""
+    if cmd == "changed-files":
+        # The checkout the command runs in (a worktree, say), never CLAUDE_PROJECT_DIR: that is the commit being
+        # made, and outside any checkout there is no list to approve.
+        top = git(os.getcwd(), "rev-parse", "--show-toplevel")
+        out = changed_files(top.stdout.strip()) if top.returncode == 0 and top.stdout.strip() else None
+        if out is None:
+            print("not a git repository (or git failed): cannot list the change", file=sys.stderr)
+            return 3
+        print("\n".join(out))
+        return 0
     if cmd == "fingerprint":
         fp = fingerprint(root)
         if not fp:

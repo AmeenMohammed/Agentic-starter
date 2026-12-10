@@ -33,7 +33,8 @@ Goal: a brief the human recognises as theirs, where every line is something they
 5. Show the draft and apply their corrections. Then write `.ai/BRIEF.md` and set `.ai/STATE.md ## Now` to
    "Brief done; next /milestone <first outcome>".
 6. Open questions the human could not answer go under "Risks and open questions", each with what would settle it.
-7. Stage `.ai/BRIEF.md` and `.ai/STATE.md` by path and ask the human to approve the commit `docs: add brief`, so
-   the first milestone starts from a committed brief.
+7. Stage `.ai/BRIEF.md` and `.ai/STATE.md` by path, show the output of `python3 -I .claude/hooks/wf.py changed-files`
+   as printed, and ask the human to approve the commit `docs: add brief`, so the first milestone starts from a
+   committed brief.
 
 Arguments: $ARGUMENTS

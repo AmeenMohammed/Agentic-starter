@@ -22,7 +22,7 @@ holds, so nobody mistakes a written rule for an enforced one. Every row marked w
 | Destructive SQL through a database client (`psql`, `mysql`, `sqlite3`, … with drop/truncate/delete from/alter table/update … set on the command line) | yes | `guard_bash` ask | — | — | — |
 | Dependencies, PRs, outside HTTP writes (curl, wget `--post-*`/`--method`, httpie `POST`/`PUT`/`PATCH`/`DELETE`) need approval (a localhost URL exempts a curl write only when no other URL is present) | yes | `guard_bash` ask | — | — | — |
 | No unpinned package downloads (`npx`/`npm exec` of a non-dependency, `bunx`, `pnpx`, `bun x`, `uvx`, `pipx run`, `uv tool run`, `dlx`) | yes | `guard_bash` ask | — | — | — |
-| MCP tools that write to outside systems | yes | `guard_mcp` deny unless `mcp_allow` | — | — | — |
+| MCP tools that write to outside systems: unknown until the name proves a read | yes | `guard_mcp`: a GraphQL mutation operation (`mutation … {`) anywhere in any input string denies; `mcp_allow` allows; a write word denies; a name starting with a read verb (`mcp_read_verbs`) allows; anything else asks (a deny in bypass or unattended mode) | — | — | — |
 | Codex runs read-only; no nested agent without permissions | yes | `guard_bash` deny | — | — | — |
 | An ask nobody can see becomes a deny | — | `wf.emit` (bypass or unattended) | — | — | — |
 | A crashing guard denies; a guard that cannot start blocks | — | `wf.fail_closed`; every guard command ends `\|\| exit 2` | — | — | — |
@@ -34,6 +34,8 @@ holds, so nobody mistakes a written rule for an enforced one. Every row marked w
 | Guards are actually wired (exact command per event and matcher; no `disableAllHooks`; git hooks executable; settings and git hooks not gitignored) | — | — | — | `config_check` | — |
 | NOT RUN only for unconfigured project checks; the stamp is written whole or not at all | — | — | — | marker line, atomic write | — |
 | Third-party skills pinned and clean | yes | — | — | `skills_check` | — |
+| Prompt files stay inside their word caps (`prompt_word_caps`), and every repo path they name exists | — | — | — | `prompts_check` | — |
+| The human approves a commit from a generated file list, not a hand-written one | yes | — | — | — | Change shape |
 | Failing check first; tests not vacuous | yes | — | — | — | checklist + review |
 | Smallest change, existing patterns, no stray files | yes | — | — | — | review |
 
@@ -68,8 +70,10 @@ These are known gaps, written down so they are not mistaken for protection:
    human approves each commit, but none of these proves who wrote a line.
 6. **The verify stamp trusts verify.sh.** A script run from a file could forge it; the guards only stop direct
    writes. Pre-commit recomputes the fingerprint but does not rerun the checks.
-7. **The MCP guard matches tool names.** A tool that writes under a read-sounding name passes; a read tool with a
-   write word in its name is denied until it is added to `mcp_allow`.
+7. **The MCP guard matches tool names.** A tool that starts with a read verb but also changes something under a word
+   no list holds (`fetch_and_store`) passes; of its input only GraphQL mutations are read, not SQL or other
+   languages. `query` is left out of the read verbs for that reason. A safe tool that does not start with a read
+   verb (`take_screenshot`, `graphql_query`) asks until it is added to `mcp_allow`.
 8. **Path matching is case-insensitive** (macOS default). On a case-sensitive file system, `claude.md` is
    protected too: over-protection, not a gap.
 9. **Bypass and unattended modes deny every ask.** Work that needs approval parks in STATE `## Waiting`.
@@ -87,3 +91,8 @@ These are known gaps, written down so they are not mistaken for protection:
 14. **Check configs are protected by file name.** Inline disables (`eslint-disable`, `# noqa`, `@ts-ignore`), a
     config embedded in `package.json` or `pyproject.toml`, and build or test configs (`vite.config.*`,
     `tsconfig.json`) are not gated; the reviewer looks for those.
+15. **Keep-awake and the stop-failure notice are conveniences, not guards.** They run on macOS (the notice also on
+    Linux with `notify-send`), fail open, and nothing checks that they are wired. A closed lid on battery still
+    sleeps, and the hold ends 4 h after the last prompt.
+16. **`prompts_check` sees backticked paths only.** A path written without backticks, or built from a placeholder
+    (`.ai/evidence/M<n>.md`), is not checked; a word cap counts words, not how much of a file the agent reads.

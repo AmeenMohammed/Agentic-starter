@@ -222,6 +222,7 @@ BASH = {
         "echo x 2>&1 | tee /tmp/log", "ls -la .ai", "cp .ai/STATE.md /tmp/state-copy.md",
         "curl -s http://localhost:3000/api -X POST -d x", "rm -rf node_modules dist", "git checkout -b feat/x",
         "git restore --staged src/a.js", "codex exec -s read-only 'review the diff'",
+        "codex exec -s read-only \"$(cat /tmp/p.md)\" < /dev/null > /tmp/codex-out.md 2>&1",
         "echo x >> .ai/evidence/M1.md", "bash scripts/verify.sh 2>&1 | tee -a .ai/evidence/M1.md",
         "for f in a b; do echo $f; done", "python3 -c 'x = 5; print(x > 3)'", "git log --format=%h#x",
         "echo \"it's fine\" # don't worry", "find . -name '*.py' -print", "git diff -- .ai/STATE.md",
@@ -396,11 +397,55 @@ def test_files(fx):
 
 
 def test_mcp(fx):
-    for name, want in (("mcp__shop__graphql_mutation", "deny"), ("mcp__shop__graphql_query", "allow"),
-                       ("mcp__playwright__browser_navigate", "allow"), ("mcp__trello__add_comment", "deny"),
-                       ("mcp__tracker__getIssue", "allow"), ("mcp__tracker__createIssue", "deny"),
-                       ("mcp__shop__theme_bash", "deny")):
+    for name, want in (("mcp__shop__graphql_mutation", "deny"), ("mcp__playwright__browser_navigate", "allow"),
+                       ("mcp__trello__add_comment", "deny"), ("mcp__tracker__getIssue", "allow"),
+                       ("mcp__tracker__createIssue", "deny"), ("mcp__shop__theme_bash", "deny"),
+                       # Allowed only when the name starts with a read verb. A noun such as `query` proves nothing:
+                       # `certify_query` writes. Anything else asks (a deny when nobody would see the ask), so a
+                       # write behind a verb the write list lacks reaches the human.
+                       ("mcp__shop__graphql_query", "ask"), ("mcp__data__certify_query", "ask"),
+                       ("mcp__data__uncertify_query", "ask"), ("mcp__db__run_query", "ask"),
+                       ("mcp__figma__use_figma", "ask"), ("mcp__shop__switch-shop", "ask"),
+                       ("mcp__devtools__evaluate_script", "ask"), ("mcp__devtools__fill_form", "ask"),
+                       ("mcp__tracker__perform_system_repair", "ask"), ("mcp__figma__generate_image", "ask"),
+                       ("mcp__docs__resolve-library-id", "ask"), ("mcp__devtools__take_screenshot", "ask"),
+                       ("mcp__figma__weave_get_model_run_output", "ask"),
+                       # A read verb first allows, whatever nouns follow; a write word anywhere denies.
+                       ("mcp__devtools__get_network_request", "allow"), ("mcp__devtools__get_console_message", "allow"),
+                       ("mcp__figma__get_code_connect_map", "allow"), ("mcp__figma__get_design_context", "allow"),
+                       ("mcp__tracker__listIssues", "allow"), ("mcp__ide__getDiagnostics", "allow"),
+                       ("mcp__x__get_and_update", "deny"), ("mcp__playwright__browser_click", "allow"),
+                       # `query` runs arbitrary SQL on database servers, so it is not a read verb.
+                       ("mcp__postgres__query", "ask"), ("mcp__claude_docs__query", "ask"),
+                       ("mcp__editor__find_and_replace", "deny"), ("mcp__x__get_or_patch", "deny"),
+                       ("mcp__x__search_and_save", "deny")):
         check(f"mcp {name}", hook(fx, "guard_mcp.py", {"tool_name": name, "tool_input": {}}), want)
+    check("mcp unknown tool is denied in bypass mode", hook(fx, "guard_mcp.py", {
+        "tool_name": "mcp__figma__use_figma", "tool_input": {}, "permission_mode": "bypassPermissions"}), "deny")
+    TOOL_Q = "mcp__shop__get_admin"
+    for tool, q, want in ((TOOL_Q, "mutation { productDelete(id: 1) { id } }", "deny"),
+                          (TOOL_Q, "# fix\n  mutation M { x }", "deny"),
+                          (TOOL_Q, "query { shop { name } }", "allow"),
+                          (TOOL_Q, "{ shop { name } }", "allow"),
+                          (TOOL_Q, ",mutation { productDelete(id:1){id} }", "deny"),
+                          (TOOL_Q, "# c\rmutation { x }", "deny"), (TOOL_Q, "\ufeffmutation { x }", "deny"),
+                          (TOOL_Q, "fragment F on P { id } mutation { x }", "deny"),
+                          # GraphQL ignores comments and commas between tokens
+                          (TOOL_Q, "mutation # comment\n { productDelete(id: 1) { id } }", "deny"),
+                          (TOOL_Q, "mutation, { productDelete(id: 1) { id } }", "deny"),
+                          (TOOL_Q, "mutation M # c\r($id: ID!) # d\n @x # e\n { a }", "deny"),
+                          (TOOL_Q, '"#x" mutation # c\n { a }', "deny"),
+                          (TOOL_Q, "query A { a } mutation B($id: ID!) { x }", "deny"),
+                          (TOOL_Q, '{"query":"mutation{productDelete(id:1){id}}"}', "deny"),
+                          ("mcp__docs__search", "mutation testing in python", "allow"),
+                          ("mcp__docs__search_docs_chunks", "mutation productCreate example", "allow"),
+                          # mcp_allow does not let a mutation through either
+                          ("mcp__playwright__browser_evaluate", "mutation { x }", "deny"),
+                          ("mcp__playwright__browser_evaluate",
+                           'fetch("/graphql",{method:"POST",body:JSON.stringify({query:"mutation{a(id:1){id}}"})})', "deny")):
+        check(f"mcp graphql text {tool} {q[:20]!r}", hook(fx, "guard_mcp.py", {
+            "tool_name": tool, "tool_input": {"args": [{"query": q}]}}), want)
+    check("mcp no tool name is denied", hook(fx, "guard_mcp.py", {"tool_input": {}}), "deny")
 
 
 def test_stop(fx):
@@ -762,10 +807,196 @@ def test_skills(fx):
     check("skills: clean again", result()[0], 0)
 
 
+def test_changed_files(fx):
+    wfpy = os.path.join(fx, CNAME, "hooks", "wf.py")
+
+    def listing(root=fx):
+        r = run(["python3", "-I", wfpy, "changed-files"], root, env={"CLAUDE_PROJECT_DIR": root})
+        return r.returncode, r.stdout
+
+    run(["git", "reset", "-q"], fx, check_rc=True)  # earlier groups leave files staged or edited
+    run(["git", "checkout", "-q", "--", "."], fx, check_rc=True)
+    rc, out = listing()
+    check("changed-files: nothing staged", (rc, out.splitlines()), (0, ["CHANGED_FILES: 0 · nothing is staged"]))
+    write(fx, "src/a.js", "export const a = 2;\n")
+    write(fx, "src/new.js", "x\n")
+    write(fx, "src/loose.js", "x\n")
+    write(fx, "CLAUDE.md", open(os.path.join(fx, "CLAUDE.md"), encoding="utf-8").read() + "\n")
+    run(["git", "add", "src/a.js", "src/new.js"], fx, check_rc=True)
+    run(["git", "mv", ".ai/HISTORY.md", ".ai/HISTORY-old.md"], fx, check_rc=True)
+    rc, out = listing()
+    lines = out.splitlines()
+    check("changed-files: counts what the commit carries", (rc, lines[0].split(" · ")[0]), (0, "CHANGED_FILES: 3"))
+    check("changed-files: names the base", "staged against HEAD " in lines[0], True)
+    for want in ("M\tsrc/a.js", "A\tsrc/new.js", "R100\t.ai/HISTORY.md\t.ai/HISTORY-old.md",
+                 "NOT_STAGED: 2 · left out of this commit", "M\tCLAUDE.md", "??\tsrc/loose.js"):
+        check(f"changed-files lists {want!r}", want in lines, True)
+    check("changed-files: an unstaged file is not counted as staged",
+          lines.index("NOT_STAGED: 2 · left out of this commit") > lines.index("A\tsrc/new.js"), True)
+    run(["git", "mv", ".ai/HISTORY-old.md", ".ai/HISTORY.md"], fx, check_rc=True)
+    run(["git", "reset", "-q", "--", "src/a.js", "src/new.js"], fx, check_rc=True)
+    run(["git", "checkout", "-q", "--", "src/a.js", "CLAUDE.md"], fx, check_rc=True)
+    for f in ("src/new.js", "src/loose.js"):
+        os.remove(os.path.join(fx, f))
+    check("changed-files: clean again", listing()[1].splitlines(), ["CHANGED_FILES: 0 · nothing is staged"])
+
+    # In a worktree the list is that checkout's commit, wherever CLAUDE_PROJECT_DIR points.
+    wt = os.path.join(fx, ".worktrees", "cf")
+    run(["git", "worktree", "add", "-q", wt], fx, check_rc=True)
+    try:
+        write(wt, "wt-only.txt", "x\n")
+        run(["git", "add", "wt-only.txt"], wt, check_rc=True)
+        r = run(["python3", "-I", wfpy, "changed-files"], wt, env={"CLAUDE_PROJECT_DIR": fx})
+        check("changed-files: a worktree lists its own staged files",
+              (r.returncode, "A\twt-only.txt" in r.stdout.splitlines()), (0, True))
+    finally:
+        run(["git", "worktree", "remove", "--force", wt], fx)
+        shutil.rmtree(os.path.join(fx, ".worktrees"), ignore_errors=True)
+
+    fresh = os.path.realpath(tempfile.mkdtemp(prefix="wf-fresh-"))
+    try:
+        run(["git", "init", "-q"], fresh, check_rc=True)
+        write(fresh, "a.txt", "x\n")
+        run(["git", "add", "a.txt"], fresh, check_rc=True)
+        rc, out = listing(fresh)
+        check("changed-files: first commit is listed against the empty tree",
+              (rc, out.splitlines()[0], "A\ta.txt" in out.splitlines()),
+              (0, "CHANGED_FILES: 1 · first commit, against the empty tree", True))
+    finally:
+        shutil.rmtree(fresh, ignore_errors=True)
+    outside = os.path.realpath(tempfile.mkdtemp(prefix="wf-nogit-"))
+    try:
+        check("changed-files: outside a repository is not a pass", listing(outside)[0], 3)
+        r = run(["python3", "-I", wfpy, "changed-files"], outside, env={"CLAUDE_PROJECT_DIR": fx})
+        check("changed-files: outside a repository never falls back to CLAUDE_PROJECT_DIR",
+              (r.returncode, r.stdout), (3, ""))
+    finally:
+        shutil.rmtree(outside, ignore_errors=True)
+
+
+def test_prompts(fx):
+    script = os.path.join(fx, CNAME, "hooks", "prompts_check.py")
+    for d in ("docs", "tests"):
+        shutil.copytree(os.path.join(SRC, d), os.path.join(fx, d), ignore=shutil.ignore_patterns("__pycache__"))
+
+    def result():
+        r = run(["python3", "-I", script], fx)
+        return r.returncode, r.stderr
+
+    try:
+        check("prompts: the template is within its caps and every named path exists", result(), (0, ""))
+        cmd = os.path.join(CNAME, "commands", "zz-test.md")
+        write(fx, cmd, "---\ndescription: t\n---\nFollow `.claude/commands/zz-missing.md`, then "
+                       "`.ai/evidence/M<n>.md`, `docs/<name>.md`, `scripts/*.sh`, `docs/workflow/LOOP.md#state` and "
+                       "`docs/workflow/LOOP.md:`.\n")
+        rc, err = result()
+        check("prompts: a named file that does not exist fails", (rc, "zz-missing.md" in err), (1, True))
+        check("prompts: placeholders and globs are not paths", ("M<n>" in err, "<name>" in err, "scripts/*" in err),
+              (False, False, False))
+        check("prompts: an anchor or a trailing colon still names an existing file", "LOOP.md" in err, False)
+        write(fx, cmd, "---\ndescription: t\n---\n" + "word " * 1300)
+        rc, err = result()
+        check("prompts: a command over its word cap fails", (rc, "zz-test.md has 13" in err), (1, True))
+        os.remove(os.path.join(fx, cmd))
+        write(fx, os.path.join(CNAME, "skills", "zz-local", "SKILL.md"), "---\nname: zz-local\n---\n" + "w " * 1600)
+        check("prompts: a local skill over its cap fails", "zz-local/SKILL.md has" in result()[1], True)
+        shutil.rmtree(os.path.join(fx, CNAME, "skills", "zz-local"))
+        claude = open(os.path.join(fx, "CLAUDE.md"), encoding="utf-8").read()
+        write(fx, "CLAUDE.md", claude + "word " * 400)
+        check("prompts: CLAUDE.md over its cap fails", "CLAUDE.md has" in result()[1], True)
+        write(fx, "CLAUDE.md", claude)
+        check("prompts: clean again", result(), (0, ""))
+    finally:
+        for d in ("docs", "tests"):
+            shutil.rmtree(os.path.join(fx, d), ignore_errors=True)
+
+
+def test_session_hooks(fx):
+    """Keep-awake and the stop-failure notice: never block, never print into the prompt, stub the OS tools."""
+    hooks = os.path.join(fx, CNAME, "hooks")
+    stub = os.path.realpath(tempfile.mkdtemp(prefix="wf-stub-"))
+    log = os.path.join(stub, "calls.log")
+    for tool in ("caffeinate", "osascript", "notify-send"):
+        write(stub, tool, f'#!/bin/sh\nprintf "{tool} %s\\n" "$*" >> "{log}"\n')
+        os.chmod(os.path.join(stub, tool), 0o755)
+    env = {"PATH": stub + os.pathsep + os.environ.get("PATH", "")}
+
+    def calls(tool):
+        for _ in range(40):  # the stub runs detached
+            text = open(log, encoding="utf-8").read() if os.path.exists(log) else ""
+            if tool in text:
+                return text
+            time.sleep(0.05)
+        return text
+
+    try:
+        awake = ["bash", os.path.join(hooks, "keep_awake.sh")]
+        r = run(awake, fx, stdin=json.dumps({"session_id": "../../evil-1"}), env=env)
+        check("keep-awake: exits 0 and prints nothing", (r.returncode, r.stdout), (0, ""))
+        check("keep-awake: holds idle sleep for 4 h", "caffeinate -i -t 14400" in calls("caffeinate"), True)
+        pid = os.path.join(fx, ".ai", ".cache", "keep-awake-evil-1.pid")
+        check("keep-awake: the session id cannot leave the cache folder", os.path.isfile(pid), True)
+        r = run(awake + ["--release"], fx, stdin=json.dumps({"session_id": "../../evil-1"}), env=env)
+        check("keep-awake --release: removes its pid file", (r.returncode, os.path.exists(pid)), (0, False))
+        os.remove(log)
+        r = run(awake, fx, stdin="{}", env=dict(env, WF_KEEP_AWAKE="0"))
+        check("keep-awake: WF_KEEP_AWAKE=0 turns it off", (r.returncode, os.path.exists(log)), (0, False))
+        check("keep-awake: bad input still exits 0", run(awake, fx, stdin="not json", env=env).returncode, 0)
+
+        # The previous hold is really stopped. The stand-in runs until killed, and its command line reads
+        # `.../caffeinate -i -t 14400` as the hook's own hold does.
+        live = os.path.realpath(tempfile.mkdtemp(prefix="wf-live-"))
+        try:
+            write(live, "caffeinate", "#!/bin/sh\ntrap 'kill $! 2>/dev/null; exit 0' TERM\nsleep 30 &\nwait\n")
+            os.chmod(os.path.join(live, "caffeinate"), 0o755)
+            lenv = {"PATH": live + os.pathsep + os.environ.get("PATH", "")}
+            ev = json.dumps({"session_id": "live"})
+            lpid = os.path.join(fx, ".ai", ".cache", "keep-awake-live.pid")
+
+            def alive(p):
+                for _ in range(40):
+                    if subprocess.run(["ps", "-p", p, "-o", "comm="], capture_output=True, text=True).stdout.strip():
+                        return True
+                    time.sleep(0.05)
+                return False
+
+            def gone(p):
+                for _ in range(40):
+                    if not subprocess.run(["ps", "-p", p, "-o", "comm="], capture_output=True, text=True).stdout.strip():
+                        return True
+                    time.sleep(0.05)
+                return False
+
+            run(awake, fx, stdin=ev, env=lenv)
+            first = open(lpid).read().strip()
+            time.sleep(0.3)
+            check("keep-awake: the hold is still running before the next prompt", alive(first), True)
+            run(awake, fx, stdin=ev, env=lenv)
+            second = open(lpid).read().strip()
+            check("keep-awake: a new prompt stops the previous hold", (gone(first), second != first), (True, True))
+            run(awake + ["--release"], fx, stdin=ev, env=lenv)
+            check("keep-awake --release: stops the hold", gone(second), True)
+        finally:
+            shutil.rmtree(live, ignore_errors=True)
+
+        notify = ["bash", os.path.join(hooks, "notify_stop_failure.sh")]
+        r = run(notify, fx, stdin=json.dumps({"error": "rate_limit", "cwd": '/a/my"proj\\'}), env=env)
+        text = calls("osascript")
+        check("stop-failure notice: exits 0 and prints nothing", (r.returncode, r.stdout), (0, ""))
+        check("stop-failure notice: names the error and the folder", ("rate_limit" in text, "myproj" in text), (True, True))
+        check("stop-failure notice: quotes cannot break the AppleScript string", 'my"proj' in text, False)
+        check("stop-failure notice: bad input still exits 0", run(notify, fx, stdin="", env=env).returncode, 0)
+    finally:
+        shutil.rmtree(stub, ignore_errors=True)
+        shutil.rmtree(os.path.join(fx, ".ai", ".cache"), ignore_errors=True)
+        os.makedirs(os.path.join(fx, ".ai", ".cache"), exist_ok=True)
+
+
 def main():
     fx = fixture()
     try:
-        for t in (test_bash, test_files, test_mcp, test_stop, test_commits, test_config, test_skills):
+        for t in (test_bash, test_files, test_mcp, test_stop, test_commits, test_config, test_skills,
+                  test_changed_files, test_prompts, test_session_hooks):
             try:
                 t(fx)
             except Exception as e:  # a crashed group is a failure, not a pass

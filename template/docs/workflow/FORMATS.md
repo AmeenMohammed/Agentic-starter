@@ -20,6 +20,16 @@ was patched round after round in earlier projects and still missed phrasings.
 - In the report, the first `Verdict:` line is exactly `Verdict: APPROVED`, `Verdict: APPROVED WITH CHANGES` or
   `Verdict: REJECTED`, and the first `Reviewed tree:` line is `Reviewed tree: <40 hex>`.
 - The latest review is the fix round with the highest number, or the review if there is none.
+- The report's `### Change shape` holds one line per changed path (`- <status> \`<path>\` — <what changed>`). It is
+  orientation for the commit approval, written again whole each round, and no check parses it.
+
+## Changed files: `python3 -I .claude/hooks/wf.py changed-files`
+- First line `CHANGED_FILES: <n> · staged against HEAD <sha>` (`first commit, against the empty tree` before the
+  first commit; `CHANGED_FILES: 0 · nothing is staged` when the index matches HEAD), then one
+  `git diff --cached --name-status -M` line per path.
+- Then, when anything is left out: `NOT_STAGED: <n> · left out of this commit` and one line per unstaged change
+  (`M`, `D`, ...) or untracked file (`??`).
+- Pasted for the human exactly as printed before every commit. Exit 3 outside a git repository.
 
 ## Tick: `.ai/milestones/M<n>.md`
 - Task lines: `- [ ] T<k> — <title>`, ticked as `- [x] T<k> — <title>`.

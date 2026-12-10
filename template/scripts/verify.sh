@@ -34,6 +34,7 @@ step() {
 
 step "workflow config" py "$hooks/config_check.py"
 step "skills" py "$hooks/skills_check.py"
+step "prompts" py "$hooks/prompts_check.py"
 step "state" py "$hooks/wf.py" check-state
 step "workflow tests" py tests/workflow/run.py
 step "project checks" bash scripts/project-checks.sh

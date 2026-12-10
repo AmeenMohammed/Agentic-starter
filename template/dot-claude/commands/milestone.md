@@ -49,8 +49,10 @@ For every unticked task T<k>, first to last:
      (an `.ai/APPROVALS.md` row, `.ai/findings/M<n>-T<k>.md`, retro lines in MISTAKES, PREVENTIONS or CHECKLIST).
      A change outside `.ai/` that this task did not make is not yours, and verify already covered it, so the
      commit cannot leave it out: stop and ask the human.
-   - Show the human the staged files, a one-line Conventional Commits message, and the verdict with its reviewed
-     tree. Ask: "Commit T<k>?"
+   - Run `python3 -I .claude/hooks/wf.py changed-files`. A `NOT_STAGED` entry that belongs to this task is missing
+     from the commit: stage it first.
+   - Show the human that output pasted as printed (never retyped or trimmed), the reviewer's latest Change shape, a
+     one-line Conventional Commits message, and the verdict with its reviewed tree. Ask: "Commit T<k>?"
    - Yes: `git commit -m "<message>"`. Changes requested: a change to `.ai/` or the message only is applied and
      asked again; a change to code goes back to step 2 as a fix round (pre-commit refuses a tick whose reviewed
      tree differs from the staged tree). A pre-commit failure: read its message and fix the cause the same way.
@@ -64,8 +66,8 @@ later task does not depend on it and the parked task left no uncommitted change 
 task; otherwise stop (its review and commit would carry the parked task's code).
 
 When no human can answer (unattended mode, or a guard turned an ask into a deny), never commit: park
-"commit T<k>" in `## Waiting` with the staged files and message, and stop. The next task would otherwise build on
-an uncommitted tree.
+"commit T<k>" in `## Waiting` with the `changed-files` output and message, and stop. The next task would
+otherwise build on an uncommitted tree.
 
 A long session loses detail. After any commit the work can resume cleanly: if the session is long, say so and
 suggest the human start a new one and run `/milestone`.
@@ -80,7 +82,8 @@ suggest the human start a new one and run `/milestone`.
    hash, the decisions made, what was left in STATE `## Next`, and any MISTAKES entries recorded.
 5. Trim STATE to under its word cap: finished detail now lives in HISTORY. Set `## Now` to
    "M<n> done. Next: try it, then `/milestone <next goal>`".
-6. Run `git status --short` and stage every file steps 1–5 changed, retro tests included. Show the files and
-   ask for approval to commit `docs: close M<n>` (or `test: ...` when a retro added a test).
+6. Run `git status --short` and stage every file steps 1–5 changed, retro tests included. Show the output of
+   `python3 -I .claude/hooks/wf.py changed-files` as printed and ask for approval to commit `docs: close M<n>`
+   (or `test: ...` when a retro added a test).
 7. Hand over: what now works, how to try it yourself (exact commands or URL, with a time), the exact push
    command for the human's own terminal, and a suggested next milestone from the brief's Outcomes.
