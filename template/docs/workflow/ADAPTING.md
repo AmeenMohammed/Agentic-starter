@@ -36,6 +36,12 @@ notification when a turn stops on an API error. Remove their entries from `.clau
 outgrows its cap, move a procedure only some runs need into its own file and name that file where it applies;
 `prompts_check` fails on a named path that does not exist. Raise a cap only when the text is all needed every run.
 
+## Projects that call the Claude API
+Use the `claude-api` skill that ships with Claude Code (`/claude-api`); do not copy it into `.claude/skills/`. A
+pinned copy freezes model ids and pricing that must stay current, and `skills_check` refuses it for its telemetry
+and hook text. Its `preserved-thinking-migration` subcommand sends billed API requests: approve the stated cost
+first.
+
 ## Adopting into an existing repository
 `new-project.sh` checks everything before it copies anything. It refuses a directory that already has
 `CLAUDE.md`, `.claude/`, `.ai/`, `.githooks/` or any file the template would write (it lists them all), and a
